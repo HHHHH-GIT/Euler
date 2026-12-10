@@ -13,6 +13,23 @@ namespace PiDesktopSetup
 
         public static string PickDefaultInstallDir()
         {
+            // Reuse existing installation path on upgrade so users don't have to re-select it.
+            try
+            {
+                using (var key = Registry.CurrentUser.OpenSubKey(UninstallRegKey))
+                {
+                    string existing = key != null ? key.GetValue("InstallLocation") as string : null;
+                    if (!string.IsNullOrWhiteSpace(existing) && Directory.Exists(existing))
+                    {
+                        return existing.Trim();
+                    }
+                }
+            }
+            catch
+            {
+                // Ignore registry read failures
+            }
+
             try
             {
                 // Prefer the first ready non-C fixed drive with ample space to avoid filling C:,

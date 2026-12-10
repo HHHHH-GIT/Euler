@@ -365,6 +365,7 @@ function registerIpc(pi: PiHost): void {
     deleteMemorySummaryEntry: (threadId) => pi.deleteMemorySummaryEntry(threadId),
     toggleSessionMemoryExcluded: (sessionId, excluded) => pi.toggleSessionMemoryExcluded(sessionId, excluded),
     runMemoryPipelineNow: () => pi.runMemoryPipelineNow(),
+    dismissMemoryError: () => pi.dismissMemoryError(),
     resetAllMemories: () => pi.resetAllMemories(),
     windowMinimize: async () => { window?.minimize(); },
     windowToggleMaximize: async () => {

@@ -422,7 +422,18 @@ namespace PiDesktopSetup
                 if (Directory.Exists(subPath))
                 {
                     if (progress != null) progress(4, "正在清理旧版本程序文件…", "保留 data/ 数据", subPath);
-                    Directory.Delete(subPath, true);
+                    try
+                    {
+                        Directory.Delete(subPath, true);
+                    }
+                    catch (UnauthorizedAccessException)
+                    {
+                        throw new InvalidOperationException("检测到 Pi Desktop 正在运行，请先关闭所有 Pi Desktop 窗口后再重新点击安装。");
+                    }
+                    catch (IOException)
+                    {
+                        throw new InvalidOperationException("检测到旧版程序文件正被占用，请先关闭正在运行的 Pi Desktop 窗口后再试。");
+                    }
                 }
             }
 

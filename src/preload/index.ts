@@ -97,6 +97,7 @@ const api: PiDesktopApi = {
   deleteMemorySummaryEntry: invoke("deleteMemorySummaryEntry"),
   toggleSessionMemoryExcluded: invoke("toggleSessionMemoryExcluded"),
   runMemoryPipelineNow: invoke("runMemoryPipelineNow"),
+  dismissMemoryError: invoke("dismissMemoryError"),
   resetAllMemories: invoke("resetAllMemories"),
   windowMinimize: invoke("windowMinimize"),
   windowToggleMaximize: invoke("windowToggleMaximize"),

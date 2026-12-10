@@ -406,6 +406,18 @@ export function MemorySettingsTab({
     onFlash(!currentlyExcluded ? "已将该对话排除在记忆之外。" : "已恢复该对话参与记忆。");
   };
 
+  const handleDismissError = async () => {
+    setData((prev) =>
+      prev ? { ...prev, status: { ...prev.status, lastError: undefined } } : prev,
+    );
+    try {
+      const next = await window.piDesktop.dismissMemoryError();
+      setData(next);
+    } catch {
+      // Already dismissed locally
+    }
+  };
+
   const handleResetAll = async () => {
     const res = await window.piDesktop.resetAllMemories();
     setConfirmReset(false);
@@ -477,9 +489,24 @@ export function MemorySettingsTab({
       </div>
 
       {st.lastError && (
-        <div className="flex items-start gap-2.5 rounded-[10px] border border-[var(--status-err)]/25 bg-[var(--status-err-soft)] px-3.5 py-2.5 text-[12.5px] text-[var(--status-err)]">
-          <AlertTriangle className="h-4 w-4 mt-0.5 shrink-0" />
-          <span className="break-all">最近一次整理出现提示：{st.lastError}</span>
+        <div
+          data-testid="memory-error-banner"
+          className="flex items-start justify-between gap-3 rounded-[10px] border border-[var(--status-err)]/25 bg-[var(--status-err-soft)] px-3.5 py-2.5 text-[12.5px] text-[var(--status-err)]"
+        >
+          <div className="flex min-w-0 items-start gap-2.5">
+            <AlertTriangle className="h-4 w-4 mt-0.5 shrink-0" />
+            <span className="break-words">最近一次整理出现提示：{st.lastError}</span>
+          </div>
+          <button
+            type="button"
+            data-testid="dismiss-memory-error-btn"
+            onClick={() => void handleDismissError()}
+            title="关闭提示"
+            aria-label="关闭提示"
+            className="shrink-0 rounded-md p-0.5 text-[var(--status-err)]/75 hover:bg-[var(--status-err)]/15 hover:text-[var(--status-err)] transition-colors"
+          >
+            <X className="h-4 w-4" />
+          </button>
         </div>
       )}
 

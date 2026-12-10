@@ -653,6 +653,15 @@ export class MemoryStore {
 
   async updateLastRunStats(patch: Partial<Omit<MemoryPipelineStatus, "running" | "stage">>): Promise<void> {
     this.state.lastRunStats = { ...this.state.lastRunStats, ...patch };
+    if (patch.lastError === undefined && "lastError" in patch) {
+      delete this.state.lastRunStats.lastError;
+    }
+    await this.persistState();
+  }
+
+  async clearLastError(): Promise<void> {
+    if (!this.state.lastRunStats.lastError) return;
+    delete this.state.lastRunStats.lastError;
     await this.persistState();
   }
 

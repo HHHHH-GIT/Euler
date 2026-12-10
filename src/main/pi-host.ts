@@ -29,7 +29,7 @@ import { createDesktopPermissionsExtension, isPathWithin, PermissionApprovals, p
 import { createDesktopPlanExtension, permissionModeLabel, PlanManager } from "./plan-extension";
 import { createDesktopQuestionExtension, UserQuestionQueue } from "./question-extension";
 import { fetchRemoteModels } from "./remote-models";
-import { createSafeCompactionExtension, type SafeCompactionUsage } from "./safe-compaction";
+import { createSafeCompactionExtension, sanitizeUnicodeText, type SafeCompactionUsage } from "./safe-compaction";
 import { defaultContextWindow, samePath, SettingsStore, thinkingLevels } from "./settings-store";
 import { createSkillDisclosureExtension } from "./skill-disclosure-extension";
 import { SubagentBridge } from "./subagent-bridge";
@@ -1438,7 +1438,7 @@ export class PiHost {
   }
 
   private buildMemoryLlmInvoker(): MemoryLlmInvoker {
-    return async ({ systemPrompt, userPrompt, reasoning, maxTokens, signal }) => {
+    return async ({ systemPrompt, userPrompt, reasoning, disableReasoning, maxTokens, signal }) => {
       const slot = this.activeSlot;
       if (!slot || slot.invalidated) {
         throw new Error("当前没有可用的活跃会话运行时来执行记忆整理。");
@@ -1461,36 +1461,54 @@ export class PiHost {
       if (!model) {
         throw new Error("未找到可用的记忆整理模型，请在设置中配置模型或先在当前会话选择模型。");
       }
-      const now = Date.now();
-      const context = this.options.loaded.piAi.normalizeContext({
-        systemPrompt,
-        messages: [
+
+      const cleanSystem = sanitizeUnicodeText(systemPrompt);
+      const cleanUser = sanitizeUnicodeText(userPrompt);
+      const modelCap = model.maxTokens && model.maxTokens > 0 ? model.maxTokens : 16_384;
+      const effectiveMaxTokens = maxTokens ? Math.min(modelCap, Math.max(2_048, maxTokens)) : Math.min(modelCap, 12_000);
+
+      const invokeOnce = async (withReasoning: boolean) => {
+        const context = this.options.loaded.piAi.normalizeContext({
+          systemPrompt: cleanSystem,
+          messages: [
+            {
+              role: "user",
+              content: [{ type: "text", text: cleanUser }],
+              timestamp: Date.now(),
+            },
+          ],
+        });
+        const stream = await session.agent.streamFunction(
+          model,
+          context,
           {
-            role: "user",
-            content: [{ type: "text", text: userPrompt }],
-            timestamp: now,
+            cacheRetention: "none",
+            ...(withReasoning && model.reasoning ? { reasoning } : {}),
+            maxTokens: effectiveMaxTokens,
+            signal,
           },
-        ],
-      });
-      const stream = await session.agent.streamFunction(
-        model,
-        context,
-        {
-          ...(model.reasoning ? { reasoning } : {}),
-          ...(maxTokens ? { maxTokens } : {}),
-          signal,
-        },
-      );
-      const result = await stream.result();
-      if (result.stopReason === "error") {
-        throw new Error(result.errorMessage || "记忆整理模型调用失败。");
+        );
+        const result = await stream.result();
+        if (result.stopReason === "error") {
+          throw new Error(result.errorMessage || "记忆整理模型调用失败。");
+        }
+        const text = result.content
+          .filter((c): c is { type: "text"; text: string } => c.type === "text" && typeof c.text === "string")
+          .map((c) => c.text)
+          .join("\n")
+          .trim();
+        return { text, stopReason: result.stopReason };
+      };
+
+      const wantReasoning = Boolean(model.reasoning && !disableReasoning);
+      const first = await invokeOnce(wantReasoning);
+      // Reasoning models (GPT-5/6, Gemini Thinking, Claude Thinking) can consume the entire
+      // maxTokens budget in hidden thinking blocks and return empty text -> retry once without reasoning.
+      if (!first.text && wantReasoning && !signal?.aborted) {
+        const fallback = await invokeOnce(false);
+        return fallback.text;
       }
-      const text = result.content
-        .filter((c): c is { type: "text"; text: string } => c.type === "text" && typeof c.text === "string")
-        .map((c) => c.text)
-        .join("\n")
-        .trim();
-      return text;
+      return first.text;
     };
   }
 
@@ -3589,6 +3607,14 @@ export class PiHost {
     } catch (error) {
       return { ok: false, error: messageOf(error), state: await this.getMemoryState() };
     }
+  }
+
+  async dismissMemoryError(): Promise<MemoryDashboardState> {
+    await this.memoryStore.clearLastError();
+    if (!this.closing) {
+      this.push({ type: "memory_status_updated", status: this.memoryPipeline.getStatus() });
+    }
+    return this.getMemoryState();
   }
 
   async resetAllMemories(): Promise<{ ok: boolean; error?: string; state?: MemoryDashboardState }> {

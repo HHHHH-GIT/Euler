@@ -915,6 +915,7 @@ export interface PiDesktopApi {
   deleteMemorySummaryEntry: (threadId: string) => Promise<{ ok: boolean; error?: string; state?: MemoryDashboardState }>;
   toggleSessionMemoryExcluded: (sessionId: string, excluded: boolean) => Promise<MemoryDashboardState>;
   runMemoryPipelineNow: () => Promise<{ ok: boolean; error?: string; message?: string; state?: MemoryDashboardState }>;
+  dismissMemoryError: () => Promise<MemoryDashboardState>;
   resetAllMemories: () => Promise<{ ok: boolean; error?: string; state?: MemoryDashboardState }>;
   // Window Controls (frameless custom titlebar)
   windowMinimize: () => Promise<void>;
