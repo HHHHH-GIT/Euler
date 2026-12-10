@@ -4,7 +4,6 @@ import {
   PanelLeft,
   GitBranch,
   Cpu,
-  Paperclip,
   AlertCircle,
   X,
   Undo2,
@@ -33,7 +32,12 @@ import type {
 } from "@shared/ipc";
 import { Sidebar, type SettingsTabId } from "./components/Sidebar";
 import { Composer } from "./components/Composer";
-import { AssistantTurnView, CompactionCard, PermissionApprovalCard, UserMessageText } from "./components/MessageBlocks";
+import { PermissionApprovalCard } from "./components/MessageBlocks";
+import { TurnNavigatorRail, type TurnNavItem } from "./components/TurnNavigatorRail";
+import {
+  VirtualizedChatStream,
+  type VirtualizedChatStreamHandle,
+} from "./components/VirtualizedChatStream";
 import { PlanApprovalCard, UserQuestionCard } from "./components/InteractiveCards";
 import { SettingsPage } from "./components/SettingsPage";
 import { OnboardingWizard } from "./components/onboarding/OnboardingWizard";
@@ -390,8 +394,39 @@ export function App() {
   const [toast, setToast] = useState<{ level: "info" | "warning" | "error"; message: string } | null>(null);
 
   const chatScrollRef = useRef<HTMLDivElement>(null);
+  const chatStreamRef = useRef<VirtualizedChatStreamHandle>(null);
   const composerInputRef = useRef<HTMLTextAreaElement>(null);
   const stickToBottomRef = useRef(true);
+  const switchReqIdRef = useRef(0);
+  const [switchingSessionFile, setSwitchingSessionFile] = useState<string | null>(null);
+  const [turnNavState, setTurnNavState] = useState<{ turns: TurnNavItem[]; activeIndex: number }>({
+    turns: [],
+    activeIndex: 0,
+  });
+
+  const handleTurnNavChange = useCallback((turns: TurnNavItem[], activeIndex: number) => {
+    setTurnNavState((prev) =>
+      prev.turns === turns && prev.activeIndex === activeIndex
+        ? prev
+        : { turns, activeIndex },
+    );
+  }, []);
+
+  const handleJumpToTurn = useCallback((groupIndex: number) => {
+    chatStreamRef.current?.scrollToTurn(groupIndex);
+  }, []);
+
+  const handleRevealSessionFile = useCallback((filePath: string) => {
+    void window.piDesktop.revealInExplorer(filePath);
+  }, []);
+
+  const handleRequestRevert = useCallback((target: { entryId: string; preview: string }) => {
+    setRevertTarget(target);
+  }, []);
+
+  const handleOpenLightbox = useCallback((image: LightboxImage) => {
+    setLightboxImage(image);
+  }, []);
 
   const showToast = useCallback((level: "info" | "warning" | "error", message: string) => {
     setToast({ level, message });
@@ -402,6 +437,7 @@ export function App() {
 
   const hydrateBootstrap = useCallback((boot: AppBootstrapState) => {
     setPendingDispatchSessionId(null);
+    setSwitchingSessionFile(null);
     setExecutingPlan(false);
     setState(boot);
     const map: Record<string, SubagentPreviewState> = {};
@@ -789,6 +825,13 @@ export function App() {
     [showToast],
   );
 
+  const handleStopSubagentKeepWorktree = useCallback(
+    (agentId: string) => {
+      void handleStopSubagent(agentId, false);
+    },
+    [handleStopSubagent],
+  );
+
   const handleSendToSubagent = useCallback(
     async (
       agentId: string,
@@ -1114,7 +1157,8 @@ export function App() {
               workspaces={state.workspaces}
               activeWorkspace={state.activeWorkspace}
               sessions={state.sessions}
-              activeSessionFile={state.activeSessionFile}
+              activeSessionFile={switchingSessionFile ?? state.activeSessionFile}
+              switchingSessionFile={switchingSessionFile}
               activeView={activeView}
               theme={state.theme}
               onAddWorkspace={async () => {
@@ -1126,23 +1170,54 @@ export function App() {
                 }
               }}
               onSelectWorkspace={async (ws) => {
-                const boot = await window.piDesktop.selectWorkspace(ws);
-                hydrateBootstrap(boot);
                 setActiveView("chat");
+                const reqId = ++switchReqIdRef.current;
+                try {
+                  const boot = await window.piDesktop.selectWorkspace(ws);
+                  if (reqId === switchReqIdRef.current) {
+                    hydrateBootstrap(boot);
+                  }
+                } catch (err) {
+                  if (reqId === switchReqIdRef.current) {
+                    showToast("error", err instanceof Error ? err.message : "切换项目失败。");
+                  }
+                }
               }}
               onRemoveWorkspace={async (ws) => {
                 const next = await window.piDesktop.removeWorkspace(ws);
                 setState((prev) => (prev ? { ...prev, workspaces: next } : prev));
               }}
               onNewSession={async (ws) => {
-                const boot = await window.piDesktop.newSession(ws);
-                hydrateBootstrap(boot);
                 setActiveView("chat");
+                setSwitchingSessionFile(null);
+                const reqId = ++switchReqIdRef.current;
+                try {
+                  const boot = await window.piDesktop.newSession(ws);
+                  if (reqId === switchReqIdRef.current) {
+                    hydrateBootstrap(boot);
+                  }
+                } catch (err) {
+                  if (reqId === switchReqIdRef.current) {
+                    showToast("error", err instanceof Error ? err.message : "新建会话失败。");
+                  }
+                }
               }}
               onSelectSession={async (file) => {
-                const boot = await window.piDesktop.switchSession(file);
-                hydrateBootstrap(boot);
                 setActiveView("chat");
+                if (file === state.activeSessionFile && !switchingSessionFile) return;
+                setSwitchingSessionFile(file);
+                const reqId = ++switchReqIdRef.current;
+                try {
+                  const boot = await window.piDesktop.switchSession(file);
+                  if (reqId === switchReqIdRef.current) {
+                    hydrateBootstrap(boot);
+                  }
+                } catch (err) {
+                  if (reqId === switchReqIdRef.current) {
+                    setSwitchingSessionFile(null);
+                    showToast("error", err instanceof Error ? err.message : "切换会话失败。");
+                  }
+                }
               }}
               onRenameSession={async (file, name) => {
                 const next = await window.piDesktop.renameSession(file, name);
@@ -1315,188 +1390,113 @@ export function App() {
               </div>
             </header>
 
-            {/* Chat Message Stream */}
-            <div
-              ref={chatScrollRef}
-              onScroll={(e) => {
-                const el = e.currentTarget;
-                stickToBottomRef.current =
-                  el.scrollHeight - el.scrollTop - el.clientHeight < 64;
-              }}
-              className="flex flex-1 flex-col overflow-y-auto px-4 py-6"
-            >
-              {state.messages.length === 0 && pendingQuestions.length === 0 && !pendingPlan ? (
-                <div className="flex flex-1 flex-col items-center justify-center px-6 text-center select-none">
-                  <h1 className="m-0 text-[26px] font-semibold tracking-tight text-[var(--text-primary)]">
-                    我们要在 {projectName} 中做什么？
-                  </h1>
-                </div>
-              ) : (
-                <div className="mx-auto w-full max-w-[820px] space-y-6">
-                  {timelineItems.map((item) => {
-                    if (item.kind === "assistant_turn") {
-                      return (
-                        <AssistantTurnView
-                          key={item.id}
-                          messages={item.messages}
-                          subagentsById={subagentsById}
-                          onOpenSubagent={openSubagentPreview}
-                          onStopSubagent={(id) => void handleStopSubagent(id, false)}
-                          baseCwd={state.activeWorkspace}
-                        />
-                      );
-                    }
-
-                    const msg = item.message;
-                    if (msg.role === "user") {
-                      const canRevert = Boolean(msg.entryId);
-                      return (
-                        <div key={msg.id} className="group flex items-center justify-end gap-2">
-                          {canRevert && (
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setRevertTarget({
-                                  entryId: msg.entryId!,
-                                  preview: (msg.text || "").slice(0, 60),
-                                })
-                              }
-                              title="撤回到发送此消息之前（同步回退文件更改）"
-                              className="inline-flex items-center gap-1 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 py-1 text-[12px] text-[var(--text-muted)] opacity-0 group-hover:opacity-100 hover:border-[var(--border-default)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] focus:opacity-100 shrink-0"
-                              style={{ transition: "opacity 150ms var(--ease-out), background-color 150ms var(--ease-out)" }}
-                            >
-                              <Undo2 className="h-3.5 w-3.5" />
-                              <span>撤回</span>
-                            </button>
-                          )}
-                          <div className="max-w-[82%] rounded-[14px] bg-[var(--bg-user-bubble)] border border-[var(--border-subtle)] px-4 py-2.5 text-[14px] leading-relaxed text-[var(--text-primary)]">
-                            {msg.attachments && msg.attachments.length > 0 && (
-                              <div className="flex flex-wrap items-center gap-1.5 mb-2">
-                                {msg.attachments.map((att) =>
-                                  att.isImage && att.dataUrl ? (
-                                    <button
-                                      key={att.id}
-                                      type="button"
-                                      onClick={() =>
-                                        setLightboxImage({
-                                          dataUrl: att.dataUrl!,
-                                          label: att.name,
-                                          path: att.path || undefined,
-                                          mimeType: att.mimeType,
-                                        })
-                                      }
-                                      title={`${att.name} · 点击放大预览`}
-                                      className="overflow-hidden rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] hover:border-[var(--accent)]"
-                                    >
-                                      <img
-                                        src={att.dataUrl}
-                                        alt={att.name}
-                                        className="block h-16 max-w-[140px] object-cover cursor-zoom-in"
-                                      />
-                                    </button>
-                                  ) : (
-                                    <span
-                                      key={att.id}
-                                      className="inline-flex items-center gap-1.5 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 py-0.5 text-[12px] text-[var(--text-secondary)]"
-                                    >
-                                      <Paperclip className="h-3 w-3" />
-                                      {att.name}
-                                    </span>
-                                  ),
-                                )}
-                              </div>
-                            )}
-                            <UserMessageText text={msg.text || ""} skills={state.skills} />
-                          </div>
-                        </div>
-                      );
-                    }
-
-                    if (msg.compaction) {
-                      return (
-                        <CompactionCard
-                          key={msg.id}
-                          message={msg}
-                          onRevealSessionFile={(p) => void window.piDesktop.revealInExplorer(p)}
-                        />
-                      );
-                    }
-
-                    return (
-                      <div
-                        key={msg.id}
-                        className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-3.5 py-2 text-[13px] text-[var(--text-secondary)] whitespace-pre-wrap"
-                      >
-                        {msg.text}
-                      </div>
-                    );
-                  })}
-
-                  {/* Immediate sending / waiting-for-first-token feedback */}
-                  {(() => {
-                    const isDispatchingHere =
-                      pendingDispatchSessionId !== null && pendingDispatchSessionId === state.activeSessionId;
-                    const lastItem = timelineItems[timelineItems.length - 1];
-                    const lastTurnHasVisibleContent =
-                      lastItem?.kind === "assistant_turn" &&
-                      lastItem.messages.some(
-                        (m) =>
-                          (m.blocks &&
-                            m.blocks.some((b) =>
-                              b.kind === "text" || b.kind === "thinking" ? b.text.length > 0 : true,
-                            )) ||
-                          Boolean(m.errorMessage),
-                      );
-                    if (!(isDispatchingHere || state.isStreaming) || lastTurnHasVisibleContent) {
-                      return null;
-                    }
-                    return (
-                      <div
-                        data-testid="pending-response-indicator"
-                        className="flex items-center gap-2 text-[13px] text-[var(--text-muted)] select-none"
-                      >
-                        <span className="h-2 w-2 rounded-full bg-[var(--accent)] pi-status-pulse" />
-                        <span>{isDispatchingHere ? "正在发送…" : "正在等待模型响应…"}</span>
-                      </div>
-                    );
-                  })()}
-
-                  {/* Pending Permission Approval Cards (常规 mode) */}
-                  {pendingApprovals.map((req) => (
-                    <PermissionApprovalCard
-                      key={req.requestId}
-                      request={req}
-                      onResolve={(id, dec) => void handleResolveApproval(id, dec)}
-                    />
-                  ))}
-
-                  {/* Pending Interactive User Question Cards (desktop main agent only) */}
-                  {pendingQuestions.map((req) => (
-                    <UserQuestionCard
-                      key={req.requestId}
-                      request={req}
-                      onSubmit={(id, sub) => void handleResolveQuestion(id, sub)}
-                    />
-                  ))}
-
-                  {/* Pending Plan Confirmation Card (/plan mode) */}
-                  {pendingPlan && pendingPlan.status === "pending" && (
-                    <PlanApprovalCard
-                      plan={pendingPlan}
-                      isStreaming={state.isStreaming}
-                      executing={executingPlan}
-                      baseCwd={state.activeWorkspace}
-                      onExecute={(id) => void handleExecutePlan(id)}
-                      onPreviewFile={(filePath) => void handleOpenFileLink(filePath)}
-                      onRequestRevision={() => {
-                        composerInputRef.current?.focus();
-                        showToast("info", "请在下方输入框中说明需要调整的计划细节，继续在 Plan 模式修改。");
-                      }}
-                      onDismiss={(id, exitPlan) => void handleDismissPlan(id, exitPlan)}
-                    />
-                  )}
-                </div>
+            {/* Chat Message Stream + Left Quick-Jump Navigation Rail */}
+            <div className="relative flex flex-1 min-h-0 overflow-hidden">
+              {state.messages.length > 0 && turnNavState.turns.length >= 2 && (
+                <TurnNavigatorRail
+                  turns={turnNavState.turns}
+                  activeGroupIndex={turnNavState.activeIndex}
+                  onJumpToTurn={handleJumpToTurn}
+                />
               )}
+
+              <div
+                ref={chatScrollRef}
+                className="flex flex-1 flex-col overflow-y-auto pl-9 pr-4 py-6"
+              >
+                {state.messages.length === 0 && pendingQuestions.length === 0 && !pendingPlan ? (
+                  <div className="flex flex-1 flex-col items-center justify-center px-6 text-center select-none">
+                    <h1 className="m-0 text-[26px] font-semibold tracking-tight text-[var(--text-primary)]">
+                      我们要在 {projectName} 中做什么？
+                    </h1>
+                  </div>
+                ) : (
+                  <VirtualizedChatStream
+                    ref={chatStreamRef}
+                    sessionId={state.activeSessionId}
+                    timelineItems={timelineItems}
+                    skills={state.skills}
+                    subagentsById={subagentsById}
+                    activeWorkspace={state.activeWorkspace}
+                    isStreaming={state.isStreaming}
+                    onOpenSubagent={openSubagentPreview}
+                    onStopSubagent={handleStopSubagentKeepWorktree}
+                    onRequestRevert={handleRequestRevert}
+                    onOpenImageLightbox={handleOpenLightbox}
+                    onRevealSessionFile={handleRevealSessionFile}
+                    onTurnNavChange={handleTurnNavChange}
+                    scrollContainerRef={chatScrollRef}
+                    stickToBottomRef={stickToBottomRef}
+                    footerSlot={
+                      <>
+                        {/* Immediate sending / waiting-for-first-token feedback */}
+                        {(() => {
+                          const isDispatchingHere =
+                            pendingDispatchSessionId !== null && pendingDispatchSessionId === state.activeSessionId;
+                          const lastItem = timelineItems[timelineItems.length - 1];
+                          const lastTurnHasVisibleContent =
+                            lastItem?.kind === "assistant_turn" &&
+                            lastItem.messages.some(
+                              (m) =>
+                                (m.blocks &&
+                                  m.blocks.some((b) =>
+                                    b.kind === "text" || b.kind === "thinking" ? b.text.length > 0 : true,
+                                  )) ||
+                                Boolean(m.errorMessage),
+                            );
+                          if (!(isDispatchingHere || state.isStreaming) || lastTurnHasVisibleContent) {
+                            return null;
+                          }
+                          return (
+                            <div
+                              data-testid="pending-response-indicator"
+                              className="flex items-center gap-2 text-[13px] text-[var(--text-muted)] select-none"
+                            >
+                              <span className="h-2 w-2 rounded-full bg-[var(--accent)] pi-status-pulse" />
+                              <span>{isDispatchingHere ? "正在发送…" : "正在等待模型响应…"}</span>
+                            </div>
+                          );
+                        })()}
+
+                        {/* Pending Permission Approval Cards (常规 mode) */}
+                        {pendingApprovals.map((req) => (
+                          <PermissionApprovalCard
+                            key={req.requestId}
+                            request={req}
+                            onResolve={(id, dec) => void handleResolveApproval(id, dec)}
+                          />
+                        ))}
+
+                        {/* Pending Interactive User Question Cards (desktop main agent only) */}
+                        {pendingQuestions.map((req) => (
+                          <UserQuestionCard
+                            key={req.requestId}
+                            request={req}
+                            onSubmit={(id, sub) => void handleResolveQuestion(id, sub)}
+                          />
+                        ))}
+
+                        {/* Pending Plan Confirmation Card (/plan mode) */}
+                        {pendingPlan && pendingPlan.status === "pending" && (
+                          <PlanApprovalCard
+                            plan={pendingPlan}
+                            isStreaming={state.isStreaming}
+                            executing={executingPlan}
+                            baseCwd={state.activeWorkspace}
+                            onExecute={(id) => void handleExecutePlan(id)}
+                            onPreviewFile={(filePath) => void handleOpenFileLink(filePath)}
+                            onRequestRevision={() => {
+                              composerInputRef.current?.focus();
+                              showToast("info", "请在下方输入框中说明需要调整的计划细节，继续在 Plan 模式修改。");
+                            }}
+                            onDismiss={(id, exitPlan) => void handleDismissPlan(id, exitPlan)}
+                          />
+                        )}
+                      </>
+                    }
+                  />
+                )}
+              </div>
             </div>
 
             {/* Bottom Composer */}

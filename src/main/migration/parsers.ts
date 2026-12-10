@@ -1,6 +1,7 @@
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import type { MigrationSourceId } from "@shared/ipc";
+import { safeSlice, sanitizeUnicodeText } from "../safe-compaction";
 
 export interface NormalizedToolCall {
   id: string;
@@ -83,17 +84,18 @@ function parseTimestamp(value: unknown, fallback: number): number {
 }
 
 function cleanTitle(raw: string, fallback: string): string {
-  const cleaned = raw
+  const cleaned = sanitizeUnicodeText(raw)
     .replace(/<[^>]+>/g, " ")
     .replace(/\s+/g, " ")
     .trim();
   if (!cleaned) return fallback;
-  return cleaned.length > 72 ? `${cleaned.slice(0, 72)}…` : cleaned;
+  return cleaned.length > 72 ? `${safeSlice(cleaned, 72)}…` : cleaned;
 }
 
 function truncateOutput(text: string): string {
-  if (text.length <= MAX_TOOL_OUTPUT_CHARS) return text;
-  return `${text.slice(0, MAX_TOOL_OUTPUT_CHARS)}\n… [已截断 ${text.length - MAX_TOOL_OUTPUT_CHARS} 字符]`;
+  const clean = sanitizeUnicodeText(text);
+  if (clean.length <= MAX_TOOL_OUTPUT_CHARS) return clean;
+  return `${safeSlice(clean, MAX_TOOL_OUTPUT_CHARS)}\n… [已截断 ${clean.length - MAX_TOOL_OUTPUT_CHARS} 字符]`;
 }
 
 function safeJsonParse(raw: string): Record<string, unknown> | null {

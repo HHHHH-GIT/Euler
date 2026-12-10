@@ -372,6 +372,15 @@ body,
   -webkit-app-region: no-drag;
 }
 
+/* Hidden-scrollbar vertical rail for left quick-jump turn navigation */
+.pi-rail-scroll {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+.pi-rail-scroll::-webkit-scrollbar {
+  display: none;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
     animation-duration: 0.01ms !important;

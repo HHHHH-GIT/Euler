@@ -15,6 +15,8 @@ import {
   Check,
   X,
   Folder,
+  FolderOpen,
+  Loader2,
   MessageSquare,
   Pin,
   PinOff,
@@ -32,6 +34,7 @@ export interface SidebarProps {
   activeWorkspace: string;
   sessions: SessionSummary[];
   activeSessionFile: string | null;
+  switchingSessionFile?: string | null;
   activeView: "chat" | "settings";
   theme: ThemeMode;
   onAddWorkspace: () => Promise<void>;
@@ -86,6 +89,7 @@ export function Sidebar(props: SidebarProps) {
     activeWorkspace,
     sessions,
     activeSessionFile,
+    switchingSessionFile,
     activeView,
     theme,
     onAddWorkspace,
@@ -141,9 +145,17 @@ export function Sidebar(props: SidebarProps) {
     };
   }, [contextMenu]);
 
-  const grouped = useMemo(() => {
+  const workspaceNameByKey = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const ws of workspaces) {
+      map.set(normalizePathKey(ws.path), ws.name);
+    }
+    return map;
+  }, [workspaces]);
+
+  const filteredSessions = useMemo(() => {
     const q = query.trim().toLowerCase();
-    const filtered = q
+    return q
       ? sessions.filter(
           (s) =>
             s.name.toLowerCase().includes(q) ||
@@ -151,12 +163,22 @@ export function Sidebar(props: SidebarProps) {
             s.cwd.toLowerCase().includes(q),
         )
       : sessions;
+  }, [sessions, query]);
 
+  const pinnedShortcuts = useMemo(
+    () =>
+      filteredSessions
+        .filter((s) => Boolean(s.pinned))
+        .sort((a, b) => b.modifiedAt - a.modifiedAt),
+    [filteredSessions],
+  );
+
+  const grouped = useMemo(() => {
     const byKey = new Map<string, { workspace: WorkspaceEntry; items: SessionSummary[] }>();
     for (const ws of workspaces) {
       byKey.set(normalizePathKey(ws.path), { workspace: ws, items: [] });
     }
-    for (const s of filtered) {
+    for (const s of filteredSessions) {
       const k = normalizePathKey(s.cwd);
       let entry = byKey.get(k);
       if (!entry) {
@@ -185,7 +207,7 @@ export function Sidebar(props: SidebarProps) {
         ...group,
         items: sortWorkspaceSessions(group.items),
       }));
-  }, [workspaces, sessions, query, activeWorkspace]);
+  }, [workspaces, filteredSessions, activeWorkspace]);
 
   const commitRename = async (filePath: string) => {
     const next = renameText.trim();
@@ -333,9 +355,9 @@ export function Sidebar(props: SidebarProps) {
         </div>
       </div>
 
-      {/* Workspace Groups & Conversation List */}
+      {/* Pinned Shortcuts + Workspace Groups & Conversation List */}
       <div
-        className="flex-1 overflow-y-auto px-2 pb-3 space-y-2"
+        className="flex-1 overflow-y-auto px-2 pb-3"
         onScroll={() => {
           if (contextMenu) {
             setContextMenu(null);
@@ -343,359 +365,478 @@ export function Sidebar(props: SidebarProps) {
           }
         }}
       >
-        {grouped.map(({ workspace, items }) => {
-          const key = normalizePathKey(workspace.path);
-          const isCurrentWs = key === normalizePathKey(activeWorkspace);
-          const isCollapsed = Boolean(collapsedDirs[key]);
-          const isWorkspaceDropHighlight =
-            dropTarget?.kind === "workspace" &&
-            normalizePathKey(dropTarget.workspacePath) === key;
-          const runningInWs = items.filter(
-            (s) => s.isRunning || (s.runningSubagents ?? 0) > 0,
-          ).length;
+        {/* Pinned Quick-Jump Shortcuts (links to sessions in their actual workspaces below) */}
+        {pinnedShortcuts.length > 0 && (
+          <div
+            data-testid="sidebar-pinned-section"
+            className="mb-3 border-b border-[var(--border-subtle)] pb-2.5"
+          >
+            <div className="mb-1 flex items-center justify-between px-1.5">
+              <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold tracking-wide text-[var(--text-muted)]">
+                <Pin className="h-3 w-3 text-[var(--accent)]" />
+                <span>置顶</span>
+              </span>
+              <span className="tabular-nums text-[10.5px] text-[var(--text-faint)]">
+                {pinnedShortcuts.length}
+              </span>
+            </div>
+            <div className="space-y-0.5">
+              {pinnedShortcuts.map((session) => {
+                const isActive =
+                  activeView === "chat" && activeSessionFile === session.filePath;
+                const isSwitching = switchingSessionFile === session.filePath;
+                const title = session.name || session.firstMessage || "未命名会话";
+                const wsKey = normalizePathKey(session.cwd);
+                const wsParts = session.cwd.replace(/[\\/]+$/, "").split(/[\\/]/);
+                const wsLabel =
+                  workspaceNameByKey.get(wsKey) || wsParts[wsParts.length - 1] || session.cwd;
+                const isRunning =
+                  Boolean(session.isRunning) || (session.runningSubagents ?? 0) > 0;
+                const hasPendingApproval = (session.pendingApprovals ?? 0) > 0;
 
-          return (
-            <div key={workspace.path}>
-              {/* Workspace Directory Row (also a drop target for moving sessions between projects) */}
-              <div
-                onDragOver={(e) => {
-                  if (!draggedSession) return;
-                  e.preventDefault();
-                  e.dataTransfer.dropEffect = "move";
-                  if (
-                    dropTarget?.kind !== "workspace" ||
-                    normalizePathKey(dropTarget.workspacePath) !== key
-                  ) {
-                    setDropTarget({ kind: "workspace", workspacePath: workspace.path });
-                  }
-                }}
-                onDragLeave={(e) => {
-                  if (e.currentTarget.contains(e.relatedTarget as Node | null)) return;
-                  if (
-                    dropTarget?.kind === "workspace" &&
-                    normalizePathKey(dropTarget.workspacePath) === key
-                  ) {
-                    setDropTarget(null);
-                  }
-                }}
-                onDrop={(e) => {
-                  e.preventDefault();
-                  void handleDropOnWorkspace(workspace.path);
-                }}
-                className={`group flex items-center gap-1.5 rounded-md px-1.5 py-1 text-[13px] ${
-                  isWorkspaceDropHighlight
-                    ? "bg-[var(--accent-soft)] text-[var(--accent)] ring-1 ring-[var(--accent)]"
-                    : isCurrentWs
-                      ? "text-[var(--text-primary)] font-medium"
-                      : "text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]"
-                }`}
-              >
-                <button
-                  type="button"
-                  onClick={() =>
-                    setCollapsedDirs((prev) => ({ ...prev, [key]: !prev[key] }))
-                  }
-                  className="p-0.5 text-[var(--text-muted)] hover:text-[var(--text-primary)]"
-                >
-                  {isCollapsed ? (
-                    <ChevronRight className="h-3.5 w-3.5" />
-                  ) : (
-                    <ChevronDown className="h-3.5 w-3.5" />
-                  )}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => void onSelectWorkspace(workspace.path)}
-                  title={workspace.path}
-                  className="flex min-w-0 flex-1 items-center gap-1.5 text-left"
-                >
-                  <Folder
-                    className={`h-3.5 w-3.5 shrink-0 ${
-                      isCurrentWs ? "text-[var(--accent)]" : "text-[var(--text-muted)]"
+                return (
+                  <div
+                    key={`pin-${session.filePath}`}
+                    data-testid={`pinned-shortcut-${session.id}`}
+                    onContextMenu={(e) => openContextMenu(e, session)}
+                    className={`group flex items-center gap-1.5 rounded-lg px-2 py-1.5 text-[12.5px] ${
+                      isActive
+                        ? "bg-[var(--bg-surface)] text-[var(--text-primary)] font-medium shadow-[0_1px_2px_rgba(15,23,42,0.06)] ring-1 ring-[var(--border-subtle)]"
+                        : "text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
                     }`}
-                  />
-                  <span className="truncate">{workspace.name}</span>
-                  {isCollapsed && runningInWs > 0 && (
-                    <span
-                      title={`${runningInWs} 个会话正在后台运行`}
-                      className="h-2 w-2 shrink-0 rounded-full bg-[var(--status-warn)] pi-status-pulse"
-                    />
-                  )}
-                </button>
-                <div className="flex items-center gap-0.5 opacity-0 group-hover:opacity-100">
-                  <button
-                    type="button"
-                    onClick={() => void onNewSession(workspace.path)}
-                    title="在此目录新建会话"
-                    className="rounded p-1 text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+                    style={{ transition: "background-color 140ms var(--ease-out)" }}
                   >
-                    <Plus className="h-3.5 w-3.5" />
-                  </button>
-                  {workspaces.length > 1 && (
                     <button
                       type="button"
-                      onClick={() => void onRemoveWorkspace(workspace.path)}
-                      title="从工作区列表移除"
-                      className="rounded p-1 text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--status-err)]"
+                      onClick={() => void onSelectSession(session.filePath)}
+                      title={`${title}\n所属工作区：${session.cwd}`}
+                      className="flex min-w-0 flex-1 items-center gap-2 text-left"
                     >
-                      <X className="h-3 w-3" />
+                      {isSwitching ? (
+                        <Loader2 className="h-3 w-3 shrink-0 animate-spin text-[var(--accent)]" />
+                      ) : hasPendingApproval ? (
+                        <span className="flex h-3 w-3 shrink-0 items-center justify-center">
+                          <span className="h-2 w-2 rounded-full bg-[var(--status-err)] pi-status-pulse" />
+                        </span>
+                      ) : isRunning ? (
+                        <span className="flex h-3 w-3 shrink-0 items-center justify-center">
+                          <span className="h-2 w-2 rounded-full bg-[var(--status-warn)] pi-status-pulse" />
+                        </span>
+                      ) : (
+                        <Pin className="h-3 w-3 shrink-0 text-[var(--accent)]" />
+                      )}
+                      <span className="truncate flex-1">{title}</span>
                     </button>
-                  )}
-                </div>
-              </div>
+                    <span
+                      title={`所属项目：${wsLabel}`}
+                      className="max-w-[74px] shrink-0 truncate rounded bg-[var(--bg-subtle)] px-1.5 py-[1px] text-[10.5px] text-[var(--text-muted)] group-hover:hidden"
+                    >
+                      {wsLabel}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        void onTogglePinSession(session.id);
+                      }}
+                      title="取消置顶"
+                      className="hidden group-hover:flex shrink-0 rounded p-0.5 text-[var(--text-muted)] hover:bg-[var(--bg-surface)] hover:text-[var(--text-primary)]"
+                    >
+                      <PinOff className="h-3 w-3" />
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
 
-              {/* Sessions in Workspace */}
-              {!isCollapsed && (
-                <div className="mt-0.5 space-y-0.5 pl-3">
-                  {items.length === 0 ? (
+        {pinnedShortcuts.length > 0 && (
+          <div className="mb-1.5 px-1.5 text-[11px] font-semibold tracking-wide text-[var(--text-muted)]">
+            项目
+          </div>
+        )}
+
+        <div className="space-y-3">
+          {grouped.map(({ workspace, items }, groupIdx) => {
+            const key = normalizePathKey(workspace.path);
+            const isCurrentWs = key === normalizePathKey(activeWorkspace);
+            const isCollapsed = Boolean(collapsedDirs[key]);
+            const isWorkspaceDropHighlight =
+              dropTarget?.kind === "workspace" &&
+              normalizePathKey(dropTarget.workspacePath) === key;
+            const runningInWs = items.filter(
+              (s) => s.isRunning || (s.runningSubagents ?? 0) > 0,
+            ).length;
+
+            return (
+              <div
+                key={workspace.path}
+                data-testid={`workspace-group-${workspace.name}`}
+                className={groupIdx > 0 ? "border-t border-[var(--border-subtle)]/70 pt-2.5" : ""}
+              >
+                {/* Workspace Directory Header (bold container row with distinct folder pill & session count) */}
+                <div
+                  onDragOver={(e) => {
+                    if (!draggedSession) return;
+                    e.preventDefault();
+                    e.dataTransfer.dropEffect = "move";
+                    if (
+                      dropTarget?.kind !== "workspace" ||
+                      normalizePathKey(dropTarget.workspacePath) !== key
+                    ) {
+                      setDropTarget({ kind: "workspace", workspacePath: workspace.path });
+                    }
+                  }}
+                  onDragLeave={(e) => {
+                    if (e.currentTarget.contains(e.relatedTarget as Node | null)) return;
+                    if (
+                      dropTarget?.kind === "workspace" &&
+                      normalizePathKey(dropTarget.workspacePath) === key
+                    ) {
+                      setDropTarget(null);
+                    }
+                  }}
+                  onDrop={(e) => {
+                    e.preventDefault();
+                    void handleDropOnWorkspace(workspace.path);
+                  }}
+                  className={`group flex items-center gap-1.5 rounded-lg px-1.5 py-1.5 text-[13px] ${
+                    isWorkspaceDropHighlight
+                      ? "bg-[var(--accent-soft)] text-[var(--accent)] ring-1 ring-[var(--accent)]"
+                      : isCurrentWs
+                        ? "bg-[var(--bg-subtle)]/65 text-[var(--text-primary)]"
+                        : "text-[var(--text-primary)]/85 hover:bg-[var(--bg-hover)]"
+                  }`}
+                  style={{ transition: "background-color 140ms var(--ease-out)" }}
+                >
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setCollapsedDirs((prev) => ({ ...prev, [key]: !prev[key] }))
+                    }
+                    className="p-0.5 text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                  >
+                    {isCollapsed ? (
+                      <ChevronRight className="h-3.5 w-3.5" />
+                    ) : (
+                      <ChevronDown className="h-3.5 w-3.5" />
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void onSelectWorkspace(workspace.path)}
+                    title={workspace.path}
+                    className="flex min-w-0 flex-1 items-center gap-2 text-left"
+                  >
+                    <span
+                      className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-[6px] ${
+                        isCurrentWs
+                          ? "bg-[var(--accent-soft)] text-[var(--accent)]"
+                          : "bg-[var(--bg-subtle)] text-[var(--text-secondary)]"
+                      }`}
+                    >
+                      {isCollapsed ? (
+                        <Folder className="h-3.5 w-3.5" />
+                      ) : (
+                        <FolderOpen className="h-3.5 w-3.5" />
+                      )}
+                    </span>
+                    <span className="truncate font-semibold tracking-[-0.01em]">
+                      {workspace.name}
+                    </span>
+                    {isCollapsed && runningInWs > 0 && (
+                      <span
+                        title={`${runningInWs} 个会话正在后台运行`}
+                        className="h-2 w-2 shrink-0 rounded-full bg-[var(--status-warn)] pi-status-pulse"
+                      />
+                    )}
+                  </button>
+                  {items.length > 0 && (
+                    <span className="shrink-0 rounded-full bg-[var(--bg-subtle)] px-1.5 py-[1px] text-[10.5px] font-medium tabular-nums text-[var(--text-faint)] group-hover:hidden">
+                      {items.length}
+                    </span>
+                  )}
+                  <div className="hidden group-hover:flex items-center gap-0.5 shrink-0">
                     <button
                       type="button"
                       onClick={() => void onNewSession(workspace.path)}
-                      onDragOver={(e) => {
-                        if (!draggedSession) return;
-                        e.preventDefault();
-                        e.dataTransfer.dropEffect = "move";
-                        setDropTarget({ kind: "workspace", workspacePath: workspace.path });
-                      }}
-                      onDrop={(e) => {
-                        e.preventDefault();
-                        void handleDropOnWorkspace(workspace.path);
-                      }}
-                      className={`w-full rounded-md px-2.5 py-1.5 text-left text-[12.5px] ${
-                        isWorkspaceDropHighlight
-                          ? "bg-[var(--accent-soft)] text-[var(--accent)]"
-                          : "text-[var(--text-faint)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-secondary)]"
-                      }`}
+                      title="在此目录新建会话"
+                      className="rounded p-1 text-[var(--text-muted)] hover:bg-[var(--bg-surface)] hover:text-[var(--text-primary)]"
                     >
-                      {isWorkspaceDropHighlight ? "松开以移动到此项目" : "+ 新建对话"}
+                      <Plus className="h-3.5 w-3.5" />
                     </button>
-                  ) : (
-                    items.map((session) => {
-                      const isActive =
-                        activeView === "chat" && activeSessionFile === session.filePath;
-                      const isRenaming = renamingFile === session.filePath;
-                      const title = session.name || session.firstMessage || "未命名会话";
-                      const isRunning =
-                        Boolean(session.isRunning) || (session.runningSubagents ?? 0) > 0;
-                      const hasPendingApproval = (session.pendingApprovals ?? 0) > 0;
-                      const hasPendingQuestion = (session.pendingQuestions ?? 0) > 0;
-                      const hasPendingPlan = Boolean(session.hasPendingPlan);
-                      const isDraggingThis = draggedSession?.id === session.id;
-                      const isDropBefore =
-                        dropTarget?.kind === "session" &&
-                        dropTarget.sessionId === session.id &&
-                        dropTarget.position === "before";
-                      const isDropAfter =
-                        dropTarget?.kind === "session" &&
-                        dropTarget.sessionId === session.id &&
-                        dropTarget.position === "after";
-
-                      const statusTooltip = hasPendingApproval
-                        ? "等待权限审批"
-                        : hasPendingQuestion
-                          ? "等待你的回答"
-                          : hasPendingPlan
-                            ? "实施计划待确认执行"
-                            : isRunning
-                              ? (session.runningSubagents ?? 0) > 0
-                                ? `后台运行中（${session.runningSubagents} 个子代理运行中）`
-                                : "后台运行中"
-                              : session.hasUnreadDone
-                                ? "后台任务已完成"
-                                : session.pinned
-                                  ? "已置顶"
-                                  : undefined;
-
-                      return (
-                        <div
-                          key={session.filePath}
-                          data-session-id={session.id}
-                          draggable={!isRenaming}
-                          onContextMenu={(e) => openContextMenu(e, session)}
-                          onDragStart={(e) => {
-                            setDraggedSession(session);
-                            e.dataTransfer.effectAllowed = "move";
-                            e.dataTransfer.setData("text/plain", session.filePath);
-                          }}
-                          onDragEnd={() => {
-                            setDraggedSession(null);
-                            setDropTarget(null);
-                          }}
-                          onDragOver={(e) => {
-                            if (!draggedSession || draggedSession.id === session.id) return;
-                            e.preventDefault();
-                            e.dataTransfer.dropEffect = "move";
-                            const rect = e.currentTarget.getBoundingClientRect();
-                            const pos: "before" | "after" =
-                              e.clientY < rect.top + rect.height / 2 ? "before" : "after";
-                            if (
-                              dropTarget?.kind !== "session" ||
-                              dropTarget.sessionId !== session.id ||
-                              dropTarget.position !== pos
-                            ) {
-                              setDropTarget({
-                                kind: "session",
-                                sessionId: session.id,
-                                workspacePath: session.cwd,
-                                position: pos,
-                              });
-                            }
-                          }}
-                          onDragLeave={(e) => {
-                            if (e.currentTarget.contains(e.relatedTarget as Node | null)) return;
-                            if (
-                              dropTarget?.kind === "session" &&
-                              dropTarget.sessionId === session.id
-                            ) {
-                              setDropTarget(null);
-                            }
-                          }}
-                          onDrop={(e) => {
-                            e.preventDefault();
-                            e.stopPropagation();
-                            const rect = e.currentTarget.getBoundingClientRect();
-                            const pos: "before" | "after" =
-                              e.clientY < rect.top + rect.height / 2 ? "before" : "after";
-                            void handleDropOnSession(session, pos);
-                          }}
-                          className={`relative group flex items-center gap-1.5 rounded-lg px-2 py-1.5 text-[13px] ${
-                            isDraggingThis ? "opacity-45" : ""
-                          } ${
-                            isActive
-                              ? "bg-[var(--bg-active)] text-[var(--text-primary)] font-medium"
-                              : "text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
-                          }`}
-                          style={{ transition: "background-color 140ms var(--ease-out)" }}
-                        >
-                          {isDropBefore && (
-                            <div className="pointer-events-none absolute -top-0.5 left-2 right-2 h-0.5 rounded-full bg-[var(--accent)]" />
-                          )}
-                          {isDropAfter && (
-                            <div className="pointer-events-none absolute -bottom-0.5 left-2 right-2 h-0.5 rounded-full bg-[var(--accent)]" />
-                          )}
-
-                          {isRenaming ? (
-                            <div className="flex flex-1 items-center gap-1 min-w-0">
-                              <input
-                                type="text"
-                                autoFocus
-                                value={renameText}
-                                onChange={(e) => setRenameText(e.target.value)}
-                                onKeyDown={(e) => {
-                                  if (e.key === "Enter") void commitRename(session.filePath);
-                                  if (e.key === "Escape") setRenamingFile(null);
-                                }}
-                                className="w-full rounded border border-[var(--accent)] bg-[var(--bg-surface)] px-1.5 py-0.5 text-[12.5px] text-[var(--text-primary)] focus:outline-none"
-                              />
-                              <button
-                                type="button"
-                                onClick={() => void commitRename(session.filePath)}
-                                className="p-0.5 text-[var(--status-ok)]"
-                              >
-                                <Check className="h-3.5 w-3.5" />
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => setRenamingFile(null)}
-                                className="p-0.5 text-[var(--text-muted)]"
-                              >
-                                <X className="h-3.5 w-3.5" />
-                              </button>
-                            </div>
-                          ) : (
-                            <>
-                              <button
-                                type="button"
-                                onClick={() => void onSelectSession(session.filePath)}
-                                title={statusTooltip ? `${title} · ${statusTooltip}` : title}
-                                className="flex min-w-0 flex-1 items-center gap-2 text-left"
-                              >
-                                {hasPendingApproval ? (
-                                  <span
-                                    title="等待权限审批"
-                                    className="flex h-3.5 w-3.5 shrink-0 items-center justify-center"
-                                  >
-                                    <span className="h-2 w-2 rounded-full bg-[var(--status-err)] pi-status-pulse" />
-                                  </span>
-                                ) : hasPendingQuestion ? (
-                                  <span
-                                    title="等待你的回答"
-                                    className="flex h-3.5 w-3.5 shrink-0 items-center justify-center"
-                                  >
-                                    <span className="h-2 w-2 rounded-full bg-[var(--accent)] pi-status-pulse" />
-                                  </span>
-                                ) : hasPendingPlan ? (
-                                  <span
-                                    title="实施计划待确认执行"
-                                    className="flex h-3.5 w-3.5 shrink-0 items-center justify-center"
-                                  >
-                                    <span className="h-2 w-2 rounded-full bg-[var(--accent)]" />
-                                  </span>
-                                ) : isRunning ? (
-                                  <span
-                                    title={statusTooltip}
-                                    className="flex h-3.5 w-3.5 shrink-0 items-center justify-center"
-                                  >
-                                    <span className="h-2 w-2 rounded-full bg-[var(--status-warn)] pi-status-pulse" />
-                                  </span>
-                                ) : session.hasUnreadDone ? (
-                                  <span
-                                    title="后台任务已完成"
-                                    className="flex h-3.5 w-3.5 shrink-0 items-center justify-center"
-                                  >
-                                    <span className="h-2 w-2 rounded-full bg-[var(--accent)]" />
-                                  </span>
-                                ) : session.pinned ? (
-                                  <Pin className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" />
-                                ) : (
-                                  <MessageSquare className="h-3.5 w-3.5 shrink-0 text-[var(--text-faint)]" />
-                                )}
-                                <span className="truncate flex-1">{title}</span>
-                              </button>
-                              <div className="flex items-center gap-1 group-hover:hidden shrink-0">
-                                {session.pinned && (isRunning || hasPendingApproval || session.hasUnreadDone) && (
-                                  <Pin className="h-3 w-3 text-[var(--accent)]" />
-                                )}
-                                <span className="tabular-nums text-[12px] text-[var(--text-faint)]">
-                                  {isRunning ? "运行中" : formatRelativeTime(session.modifiedAt)}
-                                </span>
-                              </div>
-                              <div className="hidden group-hover:flex items-center gap-0.5 shrink-0">
-                                <button
-                                  type="button"
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    setRenamingFile(session.filePath);
-                                    setRenameText(title);
-                                  }}
-                                  title="重命名"
-                                  className="rounded p-1 text-[var(--text-muted)] hover:bg-[var(--bg-surface)] hover:text-[var(--text-primary)]"
-                                >
-                                  <Pencil className="h-3 w-3" />
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    onRequestDeleteSession(session);
-                                  }}
-                                  title="删除会话"
-                                  className="rounded p-1 text-[var(--text-muted)] hover:bg-[var(--bg-surface)] hover:text-[var(--status-err)]"
-                                >
-                                  <Trash2 className="h-3 w-3" />
-                                </button>
-                              </div>
-                            </>
-                          )}
-                        </div>
-                      );
-                    })
-                  )}
+                    {workspaces.length > 1 && (
+                      <button
+                        type="button"
+                        onClick={() => void onRemoveWorkspace(workspace.path)}
+                        title="从工作区列表移除"
+                        className="rounded p-1 text-[var(--text-muted)] hover:bg-[var(--bg-surface)] hover:text-[var(--status-err)]"
+                      >
+                        <X className="h-3 w-3" />
+                      </button>
+                    )}
+                  </div>
                 </div>
-              )}
-            </div>
-          );
-        })}
+
+                {/* Sessions in Workspace (indented with subtle vertical tree guide line) */}
+                {!isCollapsed && (
+                  <div className="ml-[13px] mt-1 space-y-0.5 border-l border-[var(--border-subtle)] pl-2.5">
+                    {items.length === 0 ? (
+                      <button
+                        type="button"
+                        onClick={() => void onNewSession(workspace.path)}
+                        onDragOver={(e) => {
+                          if (!draggedSession) return;
+                          e.preventDefault();
+                          e.dataTransfer.dropEffect = "move";
+                          setDropTarget({ kind: "workspace", workspacePath: workspace.path });
+                        }}
+                        onDrop={(e) => {
+                          e.preventDefault();
+                          void handleDropOnWorkspace(workspace.path);
+                        }}
+                        className={`w-full rounded-md px-2 py-1.5 text-left text-[12px] ${
+                          isWorkspaceDropHighlight
+                            ? "bg-[var(--accent-soft)] text-[var(--accent)]"
+                            : "text-[var(--text-faint)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-secondary)]"
+                        }`}
+                      >
+                        {isWorkspaceDropHighlight ? "松开以移动到此项目" : "+ 新建对话"}
+                      </button>
+                    ) : (
+                      items.map((session) => {
+                        const isActive =
+                          activeView === "chat" && activeSessionFile === session.filePath;
+                        const isSwitching = switchingSessionFile === session.filePath;
+                        const isRenaming = renamingFile === session.filePath;
+                        const title = session.name || session.firstMessage || "未命名会话";
+                        const isRunning =
+                          Boolean(session.isRunning) || (session.runningSubagents ?? 0) > 0;
+                        const hasPendingApproval = (session.pendingApprovals ?? 0) > 0;
+                        const hasPendingQuestion = (session.pendingQuestions ?? 0) > 0;
+                        const hasPendingPlan = Boolean(session.hasPendingPlan);
+                        const isDraggingThis = draggedSession?.id === session.id;
+                        const isDropBefore =
+                          dropTarget?.kind === "session" &&
+                          dropTarget.sessionId === session.id &&
+                          dropTarget.position === "before";
+                        const isDropAfter =
+                          dropTarget?.kind === "session" &&
+                          dropTarget.sessionId === session.id &&
+                          dropTarget.position === "after";
+
+                        const statusTooltip = hasPendingApproval
+                          ? "等待权限审批"
+                          : hasPendingQuestion
+                            ? "等待你的回答"
+                            : hasPendingPlan
+                              ? "实施计划待确认执行"
+                              : isRunning
+                                ? (session.runningSubagents ?? 0) > 0
+                                  ? `后台运行中（${session.runningSubagents} 个子代理运行中）`
+                                  : "后台运行中"
+                                : session.hasUnreadDone
+                                  ? "后台任务已完成"
+                                  : session.pinned
+                                    ? "已置顶（已固定至顶部置顶直达区）"
+                                    : undefined;
+
+                        return (
+                          <div
+                            key={session.filePath}
+                            data-session-id={session.id}
+                            draggable={!isRenaming}
+                            onContextMenu={(e) => openContextMenu(e, session)}
+                            onDragStart={(e) => {
+                              setDraggedSession(session);
+                              e.dataTransfer.effectAllowed = "move";
+                              e.dataTransfer.setData("text/plain", session.filePath);
+                            }}
+                            onDragEnd={() => {
+                              setDraggedSession(null);
+                              setDropTarget(null);
+                            }}
+                            onDragOver={(e) => {
+                              if (!draggedSession || draggedSession.id === session.id) return;
+                              e.preventDefault();
+                              e.dataTransfer.dropEffect = "move";
+                              const rect = e.currentTarget.getBoundingClientRect();
+                              const pos: "before" | "after" =
+                                e.clientY < rect.top + rect.height / 2 ? "before" : "after";
+                              if (
+                                dropTarget?.kind !== "session" ||
+                                dropTarget.sessionId !== session.id ||
+                                dropTarget.position !== pos
+                              ) {
+                                setDropTarget({
+                                  kind: "session",
+                                  sessionId: session.id,
+                                  workspacePath: session.cwd,
+                                  position: pos,
+                                });
+                              }
+                            }}
+                            onDragLeave={(e) => {
+                              if (e.currentTarget.contains(e.relatedTarget as Node | null)) return;
+                              if (
+                                dropTarget?.kind === "session" &&
+                                dropTarget.sessionId === session.id
+                              ) {
+                                setDropTarget(null);
+                              }
+                            }}
+                            onDrop={(e) => {
+                              e.preventDefault();
+                              e.stopPropagation();
+                              const rect = e.currentTarget.getBoundingClientRect();
+                              const pos: "before" | "after" =
+                                e.clientY < rect.top + rect.height / 2 ? "before" : "after";
+                              void handleDropOnSession(session, pos);
+                            }}
+                            className={`relative group flex items-center gap-1.5 rounded-lg px-2 py-1.5 text-[12.5px] ${
+                              isDraggingThis ? "opacity-45" : ""
+                            } ${
+                              isActive
+                                ? "bg-[var(--bg-surface)] text-[var(--text-primary)] font-medium shadow-[0_1px_2px_rgba(15,23,42,0.06)] ring-1 ring-[var(--border-subtle)]"
+                                : "text-[var(--text-secondary)] font-normal hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+                            }`}
+                            style={{ transition: "background-color 140ms var(--ease-out)" }}
+                          >
+                            {isDropBefore && (
+                              <div className="pointer-events-none absolute -top-0.5 left-2 right-2 h-0.5 rounded-full bg-[var(--accent)]" />
+                            )}
+                            {isDropAfter && (
+                              <div className="pointer-events-none absolute -bottom-0.5 left-2 right-2 h-0.5 rounded-full bg-[var(--accent)]" />
+                            )}
+
+                            {isRenaming ? (
+                              <div className="flex flex-1 items-center gap-1 min-w-0">
+                                <input
+                                  type="text"
+                                  autoFocus
+                                  value={renameText}
+                                  onChange={(e) => setRenameText(e.target.value)}
+                                  onKeyDown={(e) => {
+                                    if (e.key === "Enter") void commitRename(session.filePath);
+                                    if (e.key === "Escape") setRenamingFile(null);
+                                  }}
+                                  className="w-full rounded border border-[var(--accent)] bg-[var(--bg-surface)] px-1.5 py-0.5 text-[12.5px] text-[var(--text-primary)] focus:outline-none"
+                                />
+                                <button
+                                  type="button"
+                                  onClick={() => void commitRename(session.filePath)}
+                                  className="p-0.5 text-[var(--status-ok)]"
+                                >
+                                  <Check className="h-3.5 w-3.5" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setRenamingFile(null)}
+                                  className="p-0.5 text-[var(--text-muted)]"
+                                >
+                                  <X className="h-3.5 w-3.5" />
+                                </button>
+                              </div>
+                            ) : (
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={() => void onSelectSession(session.filePath)}
+                                  title={statusTooltip ? `${title} · ${statusTooltip}` : title}
+                                  className="flex min-w-0 flex-1 items-center gap-2 text-left"
+                                >
+                                  {isSwitching ? (
+                                    <Loader2 className="h-3 w-3 shrink-0 animate-spin text-[var(--accent)]" />
+                                  ) : hasPendingApproval ? (
+                                    <span
+                                      title="等待权限审批"
+                                      className="flex h-3 w-3 shrink-0 items-center justify-center"
+                                    >
+                                      <span className="h-2 w-2 rounded-full bg-[var(--status-err)] pi-status-pulse" />
+                                    </span>
+                                  ) : hasPendingQuestion ? (
+                                    <span
+                                      title="等待你的回答"
+                                      className="flex h-3 w-3 shrink-0 items-center justify-center"
+                                    >
+                                      <span className="h-2 w-2 rounded-full bg-[var(--accent)] pi-status-pulse" />
+                                    </span>
+                                  ) : hasPendingPlan ? (
+                                    <span
+                                      title="实施计划待确认执行"
+                                      className="flex h-3 w-3 shrink-0 items-center justify-center"
+                                    >
+                                      <span className="h-2 w-2 rounded-full bg-[var(--accent)]" />
+                                    </span>
+                                  ) : isRunning ? (
+                                    <span
+                                      title={statusTooltip}
+                                      className="flex h-3 w-3 shrink-0 items-center justify-center"
+                                    >
+                                      <span className="h-2 w-2 rounded-full bg-[var(--status-warn)] pi-status-pulse" />
+                                    </span>
+                                  ) : session.hasUnreadDone ? (
+                                    <span
+                                      title="后台任务已完成"
+                                      className="flex h-3 w-3 shrink-0 items-center justify-center"
+                                    >
+                                      <span className="h-2 w-2 rounded-full bg-[var(--accent)]" />
+                                    </span>
+                                  ) : (
+                                    <MessageSquare
+                                      className={`h-3 w-3 shrink-0 ${
+                                        isActive ? "text-[var(--text-secondary)]" : "text-[var(--text-faint)]"
+                                      }`}
+                                    />
+                                  )}
+                                  <span className="truncate flex-1">{title}</span>
+                                </button>
+                                <div className="flex items-center gap-1 group-hover:hidden shrink-0">
+                                  {session.pinned && (
+                                    <Pin className="h-2.5 w-2.5 text-[var(--accent)]/80" />
+                                  )}
+                                  <span className="tabular-nums text-[11px] text-[var(--text-faint)]">
+                                    {isRunning ? "运行中" : formatRelativeTime(session.modifiedAt)}
+                                  </span>
+                                </div>
+                                <div className="hidden group-hover:flex items-center gap-0.5 shrink-0">
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      setRenamingFile(session.filePath);
+                                      setRenameText(title);
+                                    }}
+                                    title="重命名"
+                                    className="rounded p-1 text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+                                  >
+                                    <Pencil className="h-3 w-3" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      onRequestDeleteSession(session);
+                                    }}
+                                    title="删除会话"
+                                    className="rounded p-1 text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--status-err)]"
+                                  >
+                                    <Trash2 className="h-3 w-3" />
+                                  </button>
+                                </div>
+                              </>
+                            )}
+                          </div>
+                        );
+                      })
+                    )}
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
       </div>
 
       {/* Bottom Pinned Controls */}

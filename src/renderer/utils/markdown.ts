@@ -64,13 +64,30 @@ const markedInstance = new Marked({
 
 void renderer;
 
+const MARKDOWN_CACHE_MAX_ENTRIES = 600;
+const markdownHtmlCache = new Map<string, string>();
+
 export function renderMarkdownHtml(source: string): string {
   if (!source) return "";
-  try {
-    return markedInstance.parse(source) as string;
-  } catch {
-    return `<p>${escapeHtml(source)}</p>`;
+  const cached = markdownHtmlCache.get(source);
+  if (cached !== undefined) {
+    // Refresh LRU recency
+    markdownHtmlCache.delete(source);
+    markdownHtmlCache.set(source, cached);
+    return cached;
   }
+  let html: string;
+  try {
+    html = markedInstance.parse(source) as string;
+  } catch {
+    html = `<p>${escapeHtml(source)}</p>`;
+  }
+  if (markdownHtmlCache.size >= MARKDOWN_CACHE_MAX_ENTRIES) {
+    const oldestKey = markdownHtmlCache.keys().next().value;
+    if (oldestKey !== undefined) markdownHtmlCache.delete(oldestKey);
+  }
+  markdownHtmlCache.set(source, html);
+  return html;
 }
 
 export function highlightCodeLine(code: string, lang?: string): string {

@@ -1,8 +1,9 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
-import { mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import { createReadStream, existsSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { basename, dirname, extname, isAbsolute, join, relative, resolve } from "node:path";
+import { createInterface } from "node:readline";
 import { net, shell } from "electron";
 import type {
   AppBootstrapState, AttachmentItem, AuthLoginPushEvent, ChatCompactionMeta, ChatContentBlock, ChatMemoryCitation,
@@ -28,6 +29,7 @@ import { createDesktopPermissionsExtension, isPathWithin, PermissionApprovals, p
 import { createDesktopPlanExtension, permissionModeLabel, PlanManager } from "./plan-extension";
 import { createDesktopQuestionExtension, UserQuestionQueue } from "./question-extension";
 import { fetchRemoteModels } from "./remote-models";
+import { createSafeCompactionExtension, type SafeCompactionUsage } from "./safe-compaction";
 import { defaultContextWindow, samePath, SettingsStore, thinkingLevels } from "./settings-store";
 import { createSkillDisclosureExtension } from "./skill-disclosure-extension";
 import { SubagentBridge } from "./subagent-bridge";
@@ -430,7 +432,140 @@ interface SessionSlot {
   queuedMessages: QueuedMessagesSnapshot;
 }
 
-const maxWarmIdleSlots = 4;
+const maxWarmIdleSlots = 12;
+const gitStatusCacheTtlMs = 5_000;
+
+interface CachedSessionInfoEntry {
+  mtimeMs: number;
+  size: number;
+  info: SessionInfo;
+}
+
+interface CachedGitStatusEntry {
+  at: number;
+  status: Awaited<ReturnType<typeof getGitStatus>>;
+}
+
+interface StandbySlotBundle {
+  cwd: string;
+  setSlotRef: (slot: SessionSlot | undefined) => void;
+  bus: ReturnType<LoadedPi["pi"]["createEventBus"]>;
+  approvals: PermissionApprovals;
+  questions: UserQuestionQueue;
+  plans: PlanManager;
+  bridge: SubagentBridge;
+  servicesPromise: Promise<AgentSessionRuntime["services"]>;
+  createFactory: (preloadedServices?: AgentSessionRuntime["services"]) => CreateAgentSessionRuntimeFactory;
+  disposed: boolean;
+}
+
+function parseIsoOrEpochMs(raw: unknown): number | undefined {
+  if (typeof raw === "number" && Number.isFinite(raw) && raw > 0) {
+    return raw > 1e12 ? raw : raw * 1000;
+  }
+  if (typeof raw === "string" && raw.trim()) {
+    const parsed = Date.parse(raw);
+    if (!Number.isNaN(parsed) && parsed > 0) return parsed;
+  }
+  return undefined;
+}
+
+async function readSessionInfoFast(filePath: string, stats: { mtime: Date; mtimeMs: number; size: number }): Promise<SessionInfo | null> {
+  if (stats.size === 0) return null;
+  let header: { id?: string; cwd?: string; timestamp?: string; parentSession?: string; type?: string } | null = null;
+  let name: string | undefined;
+  let firstMessage = "";
+  let messageCount = 0;
+  let lastActivityTime: number | undefined;
+
+  const stream = createReadStream(filePath, { encoding: "utf8", highWaterMark: 128 * 1024 });
+  const rl = createInterface({ input: stream, crlfDelay: Infinity });
+  try {
+    let isFirstNonEmpty = true;
+    for await (const rawLine of rl) {
+      const line = isFirstNonEmpty ? rawLine.replace(/^\ufeff/, "") : rawLine;
+      if (!line.trim()) continue;
+
+      if (isFirstNonEmpty) {
+        isFirstNonEmpty = false;
+        try {
+          const parsed = JSON.parse(line) as { type?: string; id?: string; cwd?: string; timestamp?: string; parentSession?: string };
+          if (!parsed || parsed.type !== "session" || typeof parsed.id !== "string") return null;
+          header = parsed;
+        } catch {
+          return null;
+        }
+        continue;
+      }
+
+      const head = line.slice(0, 160);
+      if (head.includes('"session_info"')) {
+        try {
+          const entry = JSON.parse(line) as { type?: string; name?: string };
+          if (entry?.type === "session_info") {
+            name = typeof entry.name === "string" ? entry.name.trim() || undefined : undefined;
+          }
+        } catch {
+          // ignore malformed line
+        }
+        continue;
+      }
+
+      if (head.includes('"type":"message"') || head.includes('"type": "message"')) {
+        messageCount += 1;
+        // Extract timestamp cheaply without JSON.parse on multi-MB toolResult lines
+        const tsMatch = /"timestamp"\s*:\s*(?:"([^"]+)"|(\d+))/.exec(head);
+        if (tsMatch) {
+          const ms = parseIsoOrEpochMs(tsMatch[1] ?? Number(tsMatch[2]));
+          if (ms !== undefined) lastActivityTime = Math.max(lastActivityTime ?? 0, ms);
+        }
+        if (!firstMessage && (line.includes('"role":"user"') || line.includes('"role": "user"'))) {
+          try {
+            const entry = JSON.parse(line) as {
+              type?: string;
+              timestamp?: string | number;
+              message?: { role?: string; content?: unknown; timestamp?: number };
+            };
+            if (entry?.type === "message" && entry.message?.role === "user") {
+              const extracted = outputText(entry.message.content).trim();
+              if (extracted) firstMessage = extracted.slice(0, 400);
+              const msgMs = parseIsoOrEpochMs(entry.message.timestamp ?? entry.timestamp);
+              if (msgMs !== undefined) lastActivityTime = Math.max(lastActivityTime ?? 0, msgMs);
+            }
+          } catch {
+            // ignore malformed line
+          }
+        }
+      }
+    }
+  } catch {
+    return null;
+  } finally {
+    rl.close();
+    stream.destroy();
+  }
+
+  if (!header || typeof header.id !== "string") return null;
+  const headerTime = header.timestamp ? Date.parse(header.timestamp) : NaN;
+  const modified =
+    typeof lastActivityTime === "number" && lastActivityTime > 0
+      ? new Date(lastActivityTime)
+      : !Number.isNaN(headerTime)
+        ? new Date(headerTime)
+        : stats.mtime;
+  return {
+    path: filePath,
+    id: header.id,
+    cwd: typeof header.cwd === "string" ? header.cwd : "",
+    name,
+    parentSessionPath: typeof header.parentSession === "string" ? header.parentSession : undefined,
+    created: !Number.isNaN(headerTime) ? new Date(headerTime) : stats.mtime,
+    modified,
+    messageCount,
+    firstMessage: firstMessage || "(no messages)",
+    allMessagesText: "",
+  };
+}
 
 export class PiHost {
   private readonly slots = new Map<string, SessionSlot>();
@@ -448,6 +583,11 @@ export class PiHost {
   };
   private readonly liveThinking = new Map<string, ThinkingTiming>();
   private readonly thinkingTimingFile: string;
+  private readonly sessionInfoCache = new Map<string, CachedSessionInfoEntry>();
+  private readonly gitStatusCache = new Map<string, CachedGitStatusEntry>();
+  private sharedModelRuntime?: AgentSessionRuntime["services"]["modelRuntime"];
+  private standbyBundle?: StandbySlotBundle;
+  private standbyTimer?: NodeJS.Timeout;
   private sessionsStatusTimer?: NodeJS.Timeout;
   private closing = false;
 
@@ -647,6 +787,7 @@ export class PiHost {
     questions: UserQuestionQueue,
     plans: PlanManager,
     bridge: SubagentBridge,
+    preloadedServices?: AgentSessionRuntime["services"],
   ): CreateAgentSessionRuntimeFactory {
     const { pi } = this.options.loaded;
     const permissionsExtension = createDesktopPermissionsExtension({
@@ -655,6 +796,57 @@ export class PiHost {
       getRoles: (cwd) => bridge.listSubagentRoles(cwd),
     });
     const historyTraceExtension = createHistoryTraceExtension();
+    const safeCompactionExtension = createSafeCompactionExtension({
+      getSessionRuntime: () => {
+        const slot = getSlot();
+        if (!slot || slot.invalidated) return undefined;
+        const { session } = slot.runtime;
+        const model = session.model;
+        if (!model) return undefined;
+        return {
+          model: {
+            provider: model.provider,
+            id: model.id,
+            contextWindow: model.contextWindow,
+            maxTokens: model.maxTokens,
+            reasoning: model.reasoning,
+          },
+          contextWindowFallback: this.store.defaultContextWindow,
+          onProgress: (msg) => {
+            if (this.isForeground(slot)) this.notify(msg, "info");
+          },
+          invokeSummaryLlm: async ({ systemPrompt, userPrompt, maxTokens, signal }) => {
+            const context = this.options.loaded.piAi.normalizeContext({
+              systemPrompt,
+              messages: [
+                {
+                  role: "user",
+                  content: [{ type: "text", text: userPrompt }],
+                  timestamp: Date.now(),
+                },
+              ],
+            });
+            const stream = await session.agent.streamFunction(model, context, {
+              cacheRetention: "none",
+              maxTokens,
+              signal,
+            });
+            const response = await stream.result();
+            const text = response.content
+              .filter((c): c is { type: "text"; text: string } => c.type === "text" && typeof c.text === "string")
+              .map((c) => c.text)
+              .join("\n")
+              .trim();
+            return {
+              text,
+              stopReason: response.stopReason,
+              errorMessage: response.errorMessage,
+              usage: response.usage as SafeCompactionUsage | undefined,
+            };
+          },
+        };
+      },
+    });
     const skillDisclosureExtension = createSkillDisclosureExtension({
       getSkills: () => getSlot()?.runtime.session.resourceLoader.getSkills().skills ?? [],
       stripFrontmatter: (content) => this.pi.stripFrontmatter(content),
@@ -674,40 +866,53 @@ export class PiHost {
       getSessionId: () => getSlot()?.id ?? "",
       onNoteAdded: () => this.scheduleMemoryStartup(4_000),
     });
+    let consumedPreloaded = preloadedServices;
     return async ({ cwd, agentDir, sessionManager, sessionStartEvent }) => {
-      const services = await pi.createAgentSessionServices({
-        cwd, agentDir,
-        resourceLoaderOptions: {
-          eventBus: bus,
-          packageCommandOutput: "capture",
-          extensionFactories: [
-            pi.createCodemodeExtension({ mode: "on" }),
-            pi.createToolSearchExtension(),
-            pi.createMcpExtension({ openUrl: (url) => {
-              if (["https:", "http:"].includes(new URL(url).protocol)) {
-                void shell.openExternal(url).catch((error: unknown) => this.notify(messageOf(error), "error"));
-              }
-            } }),
-            permissionsExtension,
-            historyTraceExtension,
-            skillDisclosureExtension,
-            questionExtension,
-            webToolsExtension,
-            planExtension,
-            memoryExtension,
-          ],
-        },
-      });
+      let services: AgentSessionRuntime["services"];
+      if (consumedPreloaded && samePath(consumedPreloaded.cwd, cwd)) {
+        services = consumedPreloaded;
+        consumedPreloaded = undefined;
+      } else {
+        consumedPreloaded = undefined;
+        services = await pi.createAgentSessionServices({
+          cwd,
+          agentDir,
+          ...(this.sharedModelRuntime ? { modelRuntime: this.sharedModelRuntime } : {}),
+          resourceLoaderOptions: {
+            eventBus: bus,
+            packageCommandOutput: "capture",
+            extensionFactories: [
+              pi.createCodemodeExtension({ mode: "on" }),
+              pi.createToolSearchExtension(),
+              pi.createMcpExtension({ openUrl: (url) => {
+                if (["https:", "http:"].includes(new URL(url).protocol)) {
+                  void shell.openExternal(url).catch((error: unknown) => this.notify(messageOf(error), "error"));
+                }
+              } }),
+              permissionsExtension,
+              historyTraceExtension,
+              safeCompactionExtension,
+              skillDisclosureExtension,
+              questionExtension,
+              webToolsExtension,
+              planExtension,
+              memoryExtension,
+            ],
+          },
+        });
+        if (!this.sharedModelRuntime) {
+          this.sharedModelRuntime = services.modelRuntime;
+        }
+      }
       const created = await pi.createAgentSessionFromServices({ services, sessionManager, sessionStartEvent });
       return { ...created, services, diagnostics: services.diagnostics };
     };
   }
 
-  private async openSlot(cwd: string, sessionFile?: string): Promise<SessionSlot> {
-    let slotRef: SessionSlot | undefined;
+  private createSlotComponents(getSlot: () => SessionSlot | undefined) {
     const bus = this.pi.createEventBus();
     const approvals = new PermissionApprovals((event) => {
-      const slot = slotRef;
+      const slot = getSlot();
       if (!slot) return;
       if (this.isForeground(slot)) {
         this.push(event);
@@ -718,7 +923,7 @@ export class PiHost {
       this.scheduleSessionsStatusPush();
     });
     const questions = new UserQuestionQueue((event) => {
-      const slot = slotRef;
+      const slot = getSlot();
       if (!slot) return;
       if (this.isForeground(slot)) {
         this.push(event);
@@ -729,7 +934,7 @@ export class PiHost {
       this.scheduleSessionsStatusPush();
     });
     const plans = new PlanManager(join(this.store.userDataDir, "plans"), (plan: PlanProposal | null) => {
-      const slot = slotRef;
+      const slot = getSlot();
       if (!slot) return;
       if (this.isForeground(slot)) {
         this.push({ type: "plan_updated", plan, planReturnMode: slot.executionMode });
@@ -742,7 +947,7 @@ export class PiHost {
     const bridge = new SubagentBridge(
       bus,
       (event) => {
-        const slot = slotRef;
+        const slot = getSlot();
         if (!slot) return;
         if (this.isForeground(slot)) {
           this.push(event);
@@ -757,9 +962,228 @@ export class PiHost {
           this.scheduleSessionsStatusPush();
         }
       },
-      (modelLabel, usage) => this.enrichSubagentUsage(slotRef, modelLabel, usage),
+      (modelLabel, usage) => this.enrichSubagentUsage(getSlot(), modelLabel, usage),
     );
-    const runtimeFactory = this.createSlotRuntimeFactory(() => slotRef, bus, approvals, questions, plans, bridge);
+    return { bus, approvals, questions, plans, bridge };
+  }
+
+  private clearStandbyBundle(): void {
+    if (this.standbyTimer) {
+      clearTimeout(this.standbyTimer);
+      this.standbyTimer = undefined;
+    }
+    const existing = this.standbyBundle;
+    this.standbyBundle = undefined;
+    if (existing && !existing.disposed) {
+      existing.disposed = true;
+      existing.approvals.cancelPending();
+      existing.questions.cancelPending();
+      existing.plans.reset();
+      existing.bridge.dispose();
+      existing.bus.clear();
+    }
+  }
+
+  private scheduleStandbyPrewarm(cwd: string): void {
+    if (this.closing || !existsSync(cwd)) return;
+    if (this.standbyBundle && !this.standbyBundle.disposed && samePath(this.standbyBundle.cwd, cwd)) {
+      return;
+    }
+    if (this.standbyTimer) clearTimeout(this.standbyTimer);
+    this.standbyTimer = setTimeout(() => {
+      this.standbyTimer = undefined;
+      if (this.closing) return;
+      if (this.standbyBundle && !this.standbyBundle.disposed && samePath(this.standbyBundle.cwd, cwd)) {
+        return;
+      }
+      this.clearStandbyBundle();
+      let slotRef: SessionSlot | undefined;
+      const getSlot = () => slotRef;
+      const { bus, approvals, questions, plans, bridge } = this.createSlotComponents(getSlot);
+      const { pi } = this.options.loaded;
+      const permissionsExtension = createDesktopPermissionsExtension({
+        getMode: () => getSlot()?.mode ?? this.store.defaultPermissionMode,
+        approvals,
+        getRoles: (dir) => bridge.listSubagentRoles(dir),
+      });
+      const historyTraceExtension = createHistoryTraceExtension();
+      const safeCompactionExtension = createSafeCompactionExtension({
+        getSessionRuntime: () => {
+          const slot = getSlot();
+          if (!slot || slot.invalidated) return undefined;
+          const { session } = slot.runtime;
+          const model = session.model;
+          if (!model) return undefined;
+          return {
+            model: {
+              provider: model.provider,
+              id: model.id,
+              contextWindow: model.contextWindow,
+              maxTokens: model.maxTokens,
+              reasoning: model.reasoning,
+            },
+            contextWindowFallback: this.store.defaultContextWindow,
+            onProgress: (msg) => {
+              if (this.isForeground(slot)) this.notify(msg, "info");
+            },
+            invokeSummaryLlm: async ({ systemPrompt, userPrompt, maxTokens, signal }) => {
+              const context = this.options.loaded.piAi.normalizeContext({
+                systemPrompt,
+                messages: [
+                  {
+                    role: "user",
+                    content: [{ type: "text", text: userPrompt }],
+                    timestamp: Date.now(),
+                  },
+                ],
+              });
+              const stream = await session.agent.streamFunction(model, context, {
+                cacheRetention: "none",
+                maxTokens,
+                signal,
+              });
+              const response = await stream.result();
+              const text = response.content
+                .filter((c): c is { type: "text"; text: string } => c.type === "text" && typeof c.text === "string")
+                .map((c) => c.text)
+                .join("\n")
+                .trim();
+              return {
+                text,
+                stopReason: response.stopReason,
+                errorMessage: response.errorMessage,
+                usage: response.usage as SafeCompactionUsage | undefined,
+              };
+            },
+          };
+        },
+      });
+      const skillDisclosureExtension = createSkillDisclosureExtension({
+        getSkills: () => getSlot()?.runtime.session.resourceLoader.getSkills().skills ?? [],
+        stripFrontmatter: (content) => this.pi.stripFrontmatter(content),
+      });
+      const questionExtension = createDesktopQuestionExtension({ questions });
+      const webToolsExtension = createDesktopWebToolsExtension({
+        fetcher: (url, init) => net.fetch(url, init),
+      });
+      const planExtension = createDesktopPlanExtension({
+        getMode: () => getSlot()?.mode ?? this.store.defaultPermissionMode,
+        getExecutionMode: () => getSlot()?.executionMode ?? this.defaultExecutionMode(),
+        getSessionId: () => getSlot()?.id ?? "session",
+        plans,
+      });
+      const memoryExtension = createDesktopMemoryExtension({
+        store: this.memoryStore,
+        getSessionId: () => getSlot()?.id ?? "",
+        onNoteAdded: () => this.scheduleMemoryStartup(4_000),
+      });
+      const servicesPromise = pi
+        .createAgentSessionServices({
+          cwd,
+          agentDir: this.options.loaded.agentDir,
+          ...(this.sharedModelRuntime ? { modelRuntime: this.sharedModelRuntime } : {}),
+          resourceLoaderOptions: {
+            eventBus: bus,
+            packageCommandOutput: "capture",
+            extensionFactories: [
+              pi.createCodemodeExtension({ mode: "on" }),
+              pi.createToolSearchExtension(),
+              pi.createMcpExtension({ openUrl: (url) => {
+                if (["https:", "http:"].includes(new URL(url).protocol)) {
+                  void shell.openExternal(url).catch((error: unknown) => this.notify(messageOf(error), "error"));
+                }
+              } }),
+              permissionsExtension,
+              historyTraceExtension,
+              safeCompactionExtension,
+              skillDisclosureExtension,
+              questionExtension,
+              webToolsExtension,
+              planExtension,
+              memoryExtension,
+            ],
+          },
+        })
+        .then((services) => {
+          if (!this.sharedModelRuntime) {
+            this.sharedModelRuntime = services.modelRuntime;
+          }
+          return services;
+        });
+      // Suppress unhandled rejection if discarded before claimed
+      void servicesPromise.catch(() => undefined);
+
+      const bundle: StandbySlotBundle = {
+        cwd,
+        setSlotRef: (s) => {
+          slotRef = s;
+        },
+        bus,
+        approvals,
+        questions,
+        plans,
+        bridge,
+        servicesPromise,
+        createFactory: (preloaded) =>
+          this.createSlotRuntimeFactory(getSlot, bus, approvals, questions, plans, bridge, preloaded),
+        disposed: false,
+      };
+      this.standbyBundle = bundle;
+    }, 450);
+  }
+
+  private async openSlot(cwd: string, sessionFile?: string): Promise<SessionSlot> {
+    let slotRef: SessionSlot | undefined;
+    let setSlotRef = (slot: SessionSlot | undefined) => {
+      slotRef = slot;
+    };
+    let bus: ReturnType<LoadedPi["pi"]["createEventBus"]>;
+    let approvals: PermissionApprovals;
+    let questions: UserQuestionQueue;
+    let plans: PlanManager;
+    let bridge: SubagentBridge;
+    let runtimeFactory: CreateAgentSessionRuntimeFactory;
+
+    // Claim pre-warmed standby services bundle for this workspace if available (avoids 800ms+ jiti/skill reload)
+    const candidate = this.standbyBundle;
+    if (candidate && !candidate.disposed && samePath(candidate.cwd, cwd)) {
+      this.standbyBundle = undefined;
+      let preloaded: AgentSessionRuntime["services"] | undefined;
+      try {
+        preloaded = await candidate.servicesPromise;
+      } catch {
+        preloaded = undefined;
+      }
+      if (preloaded && !candidate.disposed) {
+        setSlotRef = candidate.setSlotRef;
+        bus = candidate.bus;
+        approvals = candidate.approvals;
+        questions = candidate.questions;
+        plans = candidate.plans;
+        bridge = candidate.bridge;
+        runtimeFactory = candidate.createFactory(preloaded);
+      } else {
+        candidate.disposed = true;
+        candidate.bridge.dispose();
+        candidate.bus.clear();
+        const fresh = this.createSlotComponents(() => slotRef);
+        bus = fresh.bus;
+        approvals = fresh.approvals;
+        questions = fresh.questions;
+        plans = fresh.plans;
+        bridge = fresh.bridge;
+        runtimeFactory = this.createSlotRuntimeFactory(() => slotRef, bus, approvals, questions, plans, bridge);
+      }
+    } else {
+      const fresh = this.createSlotComponents(() => slotRef);
+      bus = fresh.bus;
+      approvals = fresh.approvals;
+      questions = fresh.questions;
+      plans = fresh.plans;
+      bridge = fresh.bridge;
+      runtimeFactory = this.createSlotRuntimeFactory(() => slotRef, bus, approvals, questions, plans, bridge);
+    }
+
     const manager = sessionFile
       ? this.pi.SessionManager.open(sessionFile, undefined, cwd)
       : this.pi.SessionManager.create(cwd);
@@ -791,7 +1215,7 @@ export class PiHost {
       lastActiveAt: Date.now(),
       queuedMessages: { steering: [], followUp: [] },
     };
-    slotRef = slot;
+    setSlotRef(slot);
     this.slots.set(slot.id, slot);
 
     runtime.setBeforeSessionInvalidate(() => {
@@ -891,7 +1315,8 @@ export class PiHost {
     for (const diagnostic of runtime.takeUnreportedDiagnostics()) this.notify(diagnostic.message, diagnostic.type);
     if (runtime.modelFallbackMessage) this.notify(runtime.modelFallbackMessage, "warning");
     if (this.hasFleet(slot)) {
-      await slot.bridge.syncFromExtension().catch(() => undefined);
+      // Sync subagent timelines asynchronously so switching sessions never stalls on disk reads
+      void slot.bridge.syncFromExtension().catch(() => undefined);
     }
   }
 
@@ -907,8 +1332,9 @@ export class PiHost {
     slot.hasUnreadDone = false;
     slot.lastActiveAt = Date.now();
     this.store.selectWorkspace(slot.cwd);
-    // Warm up workspace file-stat cache in background so first send hits fast path
+    // Warm up workspace file-stat cache and one standby runtime bundle in background
     void this.checkpoints.warm(slot.cwd, slot.id).catch(() => undefined);
+    this.scheduleStandbyPrewarm(slot.cwd);
   }
 
   private findSlot(sessionId?: string, filePath?: string): SessionSlot | undefined {
@@ -1078,7 +1504,7 @@ export class PiHost {
     }
     return this.memoryPipeline.run({
       listCandidates: async () => {
-        const all = await this.pi.SessionManager.listAll();
+        const all = await this.scanAllSessionInfos();
         return all.map((info) => ({
           id: info.id,
           filePath: info.path,
@@ -1096,6 +1522,7 @@ export class PiHost {
   async dispose(): Promise<void> {
     if (this.closing) return;
     this.closing = true;
+    this.clearStandbyBundle();
     if (this.memoryStartupTimer) {
       clearTimeout(this.memoryStartupTimer);
       this.memoryStartupTimer = undefined;
@@ -1405,8 +1832,80 @@ export class PiHost {
     }
   }
 
+  private async getSessionInfoCached(filePath: string): Promise<SessionInfo | null> {
+    const absPath = resolve(filePath);
+    const key = absPath.toLowerCase();
+    const st = await stat(absPath).catch(() => undefined);
+    if (!st || !st.isFile()) {
+      this.sessionInfoCache.delete(key);
+      return null;
+    }
+    const cached = this.sessionInfoCache.get(key);
+    if (cached && cached.mtimeMs === st.mtimeMs && cached.size === st.size) {
+      return cached.info;
+    }
+    const info = await readSessionInfoFast(absPath, st);
+    if (!info) {
+      this.sessionInfoCache.delete(key);
+      return null;
+    }
+    this.sessionInfoCache.set(key, { mtimeMs: st.mtimeMs, size: st.size, info });
+    return info;
+  }
+
+  private async scanAllSessionInfos(): Promise<SessionInfo[]> {
+    const sessionsRoot = join(this.options.loaded.agentDir, "sessions");
+    if (!existsSync(sessionsRoot)) {
+      this.sessionInfoCache.clear();
+      return [];
+    }
+    const entries = await readdir(sessionsRoot, { withFileTypes: true }).catch(() => []);
+    const candidateFiles: string[] = [];
+    for (const entry of entries) {
+      if (entry.isDirectory()) {
+        const subDir = join(sessionsRoot, entry.name);
+        const files = await readdir(subDir).catch(() => []);
+        for (const f of files) {
+          if (f.endsWith(".jsonl")) candidateFiles.push(join(subDir, f));
+        }
+      } else if (entry.isFile() && entry.name.endsWith(".jsonl")) {
+        candidateFiles.push(join(sessionsRoot, entry.name));
+      }
+    }
+
+    const seenKeys = new Set(candidateFiles.map((p) => resolve(p).toLowerCase()));
+    for (const key of this.sessionInfoCache.keys()) {
+      if (!seenKeys.has(key)) this.sessionInfoCache.delete(key);
+    }
+
+    const results: SessionInfo[] = [];
+    const concurrency = 16;
+    let cursor = 0;
+    const worker = async () => {
+      while (cursor < candidateFiles.length) {
+        const filePath = candidateFiles[cursor++];
+        const info = await this.getSessionInfoCached(filePath);
+        if (info) results.push(info);
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(concurrency, candidateFiles.length) }, () => worker()));
+    results.sort((a, b) => b.modified.getTime() - a.modified.getTime());
+    return results;
+  }
+
+  private async getGitStatusCached(cwd: string): Promise<Awaited<ReturnType<typeof getGitStatus>>> {
+    const key = resolve(cwd).toLowerCase();
+    const cached = this.gitStatusCache.get(key);
+    if (cached && Date.now() - cached.at < gitStatusCacheTtlMs) {
+      return cached.status;
+    }
+    const status = await getGitStatus(cwd);
+    this.gitStatusCache.set(key, { at: Date.now(), status });
+    return status;
+  }
+
   private async listSessionInfos(workspaces = this.store.workspaces): Promise<SessionInfo[]> {
-    const sessions = await this.pi.SessionManager.listAll();
+    const sessions = await this.scanAllSessionInfos();
     const known = new Map(workspaces.map(({ path }) => [resolve(path).toLowerCase(), path]));
     const defaultDirectories = new Map(workspaces.map(({ path }) => [
       join(this.options.loaded.agentDir, "sessions", "--" + path.replace(/^[/\\]/, "").replace(/[/\\:]/g, "-") + "--").toLowerCase(),
@@ -1511,10 +2010,24 @@ export class PiHost {
 
   private async requireSession(file: string): Promise<SessionInfo> {
     if (!isAbsolute(file)) throw new Error("An absolute session file path is required.");
-    const info = (await this.listSessionInfos()).find((item) => samePath(item.path, file));
     const root = join(this.options.loaded.agentDir, "sessions");
-    if (!info || !isPathWithin(physicalPath(root), physicalPath(info.path))) throw new Error("The session is unavailable in the saved workspaces.");
-    return info;
+    const resolvedFile = resolve(file);
+    if (!isPathWithin(physicalPath(root), physicalPath(resolvedFile))) {
+      throw new Error("The session is unavailable in the saved workspaces.");
+    }
+    const rawInfo = await this.getSessionInfoCached(resolvedFile);
+    if (!rawInfo) throw new Error("The session is unavailable in the saved workspaces.");
+    const workspaces = this.store.workspaces;
+    const known = new Map(workspaces.map(({ path }) => [resolve(path).toLowerCase(), path]));
+    const defaultDirectories = new Map(workspaces.map(({ path }) => [
+      join(this.options.loaded.agentDir, "sessions", "--" + path.replace(/^[/\\]/, "").replace(/[/\\:]/g, "-") + "--").toLowerCase(),
+      path,
+    ]));
+    const cwd = rawInfo.cwd
+      ? known.get(resolve(rawInfo.cwd).toLowerCase())
+      : defaultDirectories.get(dirname(rawInfo.path).toLowerCase());
+    if (!cwd) throw new Error("The session is unavailable in the saved workspaces.");
+    return { ...rawInfo, cwd };
   }
 
   private activeModel(): AppBootstrapState["activeModel"] {
@@ -1562,7 +2075,7 @@ export class PiHost {
   private async snapshot(): Promise<AppBootstrapState> {
     const slot = this.currentSlot;
     const { session, cwd } = slot.runtime;
-    const [sessions, git] = await Promise.all([this.listSessions(), getGitStatus(cwd)]);
+    const [sessions, git] = await Promise.all([this.listSessions(), this.getGitStatusCached(cwd)]);
     return {
       activeWorkspace: cwd, workspaces: this.store.workspaces.map((entry) => samePath(entry.path, cwd) ? { ...entry, gitBranch: git.branch || undefined } : entry),
       sessions, activeSessionId: session.sessionId, activeSessionFile: session.sessionFile ?? null, messages: this.messages(slot),
@@ -1617,7 +2130,7 @@ export class PiHost {
       // Open a brand-new slot WITHOUT aborting or disposing the previous running/warm session!
       const fresh = await this.openSlot(cwd);
       this.focusSlot(fresh);
-      await this.evictIdleSlots();
+      void this.evictIdleSlots().catch(() => undefined);
       return;
     }
 
@@ -1637,7 +2150,7 @@ export class PiHost {
       });
     if (inTarget[0]) {
       this.focusSlot(inTarget[0]);
-      await this.evictIdleSlots();
+      void this.evictIdleSlots().catch(() => undefined);
       return;
     }
 
@@ -1645,7 +2158,7 @@ export class PiHost {
     const recent = (await this.listSessionInfos([...this.store.workspaces, candidate])).find((item) => samePath(item.cwd, cwd));
     const slot = await this.openSlot(cwd, recent?.path);
     this.focusSlot(slot);
-    await this.evictIdleSlots();
+    void this.evictIdleSlots().catch(() => undefined);
   }
 
   async addWorkspace(): ReturnType<PiDesktopApi["addWorkspace"]> {
@@ -1659,7 +2172,7 @@ export class PiHost {
     return this.change(async () => {
       await this.initialize();
       await this.moveWorkspace(path, true);
-      return this.publishState();
+      return this.snapshot();
     });
   }
 
@@ -1682,25 +2195,33 @@ export class PiHost {
       await this.initialize();
       await this.moveWorkspace(path ?? this.workspace, false);
       this.scheduleMemoryStartup(5_000);
-      return this.publishState();
+      return this.snapshot();
     });
   }
 
   switchSession(file: string): Promise<AppBootstrapState> {
     return this.change(async () => {
       await this.initialize();
+      if (
+        this.activeSlot &&
+        !this.activeSlot.invalidated &&
+        this.activeSlot.runtime.session.sessionFile &&
+        samePath(this.activeSlot.runtime.session.sessionFile, file)
+      ) {
+        return this.snapshot();
+      }
       const target = await this.requireSession(file);
       const existing = this.findSlot(target.id, target.path);
       if (existing) {
         this.focusSlot(existing);
-        await this.evictIdleSlots();
-        return this.publishState();
+        void this.evictIdleSlots().catch(() => undefined);
+        return this.snapshot();
       }
       // Keep the previously active session alive in the background pool!
       const slot = await this.openSlot(target.cwd, target.path);
       this.focusSlot(slot);
-      await this.evictIdleSlots();
-      return this.publishState();
+      void this.evictIdleSlots().catch(() => undefined);
+      return this.snapshot();
     });
   }
 
@@ -2228,11 +2749,13 @@ export class PiHost {
 
   async compactNow(args?: string): Promise<ChatResult> {
     try {
-      await this.change(async () => {
-        const slot = this.currentSlot;
-        await slot.runtime.session.compact(args);
+      await this.lifecycle;
+      const slot = this.currentSlot;
+      await slot.runtime.session.compact(args);
+      if (this.isForeground(slot)) {
+        this.push({ type: "messages_replace", messages: this.messages(slot) });
         this.pushContext(slot);
-      });
+      }
       return { ok: true };
     } catch (error) {
       return { ok: false, error: messageOf(error) };
@@ -2966,6 +3489,7 @@ export class PiHost {
 
   private async reloadResources(): Promise<void> {
     this.requireIdle();
+    this.clearStandbyBundle();
     const slot = this.currentSlot;
     const { session } = slot.runtime;
     // The SDK transfers the UI and command bindings to the replacement runner during reload.
@@ -2975,7 +3499,7 @@ export class PiHost {
       this.subscribeSlot(slot, session);
     } });
     if (this.hasFleet(slot)) {
-      await slot.bridge.syncFromExtension().catch(() => undefined);
+      void slot.bridge.syncFromExtension().catch(() => undefined);
     }
     // Dispose idle background slots so they pick up fresh resources when next opened; refresh busy ones non-destructively
     for (const other of [...this.slots.values()]) {
@@ -2986,6 +3510,7 @@ export class PiHost {
         await this.disposeSlot(other, false);
       }
     }
+    this.scheduleStandbyPrewarm(slot.cwd);
   }
 
   reloadPiResources(): Promise<AppBootstrapState> {

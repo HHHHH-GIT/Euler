@@ -111,7 +111,13 @@ export function ImageThumbnailStrip({
 
 const STREAMING_CITATION_RE = /\n*<oai-mem-citation[\s\S]*?(?:<\/oai-mem-citation>|$)/gi;
 
-export function MarkdownView({ content, baseCwd }: { content: string; baseCwd?: string }) {
+export const MarkdownView = React.memo(function MarkdownView({
+  content,
+  baseCwd,
+}: {
+  content: string;
+  baseCwd?: string;
+}) {
   const { openFileLink } = useMediaActions();
   const visibleContent = useMemo(
     () => (content.includes("<oai-mem-citation") ? content.replace(STREAMING_CITATION_RE, "").trimEnd() : content),
@@ -156,7 +162,7 @@ export function MarkdownView({ content, baseCwd }: { content: string; baseCwd?: 
       }}
     />
   );
-}
+});
 
 export function ThinkingBlockView({ block }: { block: ChatThinkingBlock }) {
   const [expanded, setExpanded] = useState(false);
@@ -643,7 +649,7 @@ export function SubagentInlineCard({
   );
 }
 
-export function UserMessageText({
+export const UserMessageText = React.memo(function UserMessageText({
   text,
   skills,
 }: {
@@ -701,9 +707,9 @@ export function UserMessageText({
       )}
     </div>
   );
-}
+});
 
-export function CompactionCard({
+export const CompactionCard = React.memo(function CompactionCard({
   message,
   onRevealSessionFile,
 }: {
@@ -800,7 +806,7 @@ export function CompactionCard({
       )}
     </div>
   );
-}
+});
 
 export function PermissionApprovalCard({
   request,
@@ -1084,7 +1090,7 @@ export interface AssistantTurnViewProps {
   baseCwd?: string;
 }
 
-export function AssistantTurnView({
+export const AssistantTurnView = React.memo(function AssistantTurnView({
   messages,
   subagentsById,
   onOpenSubagent,
@@ -1373,4 +1379,4 @@ export function AssistantTurnView({
       )}
     </div>
   );
-}
+});
