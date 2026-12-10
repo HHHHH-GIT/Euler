@@ -1,0 +1,44 @@
+{
+  "name": "pi-desktop",
+  "version": "0.1.0",
+  "private": true,
+  "license": "MIT",
+  "description": "Desktop workbench for Pi coding agent with multi-engine subagents, long-term memory, and one-click migration from Claude Code, Codex & Antigravity",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/HHHHH-GIT/pi-desktop.git"
+  },
+  "homepage": "https://github.com/HHHHH-GIT/pi-desktop#readme",
+  "main": "./out/main/index.mjs",
+  "scripts": {
+    "dev": "electron-vite dev",
+    "build": "electron-vite build",
+    "preview": "electron-vite preview",
+    "typecheck": "tsc --noEmit -p tsconfig.node.json && tsc --noEmit -p tsconfig.web.json",
+    "test": "node --test tests/*.test.mjs",
+    "package:installer": "node scripts/build-installer.mjs",
+    "start": "electron ."
+  },
+  "dependencies": {
+    "@earendil-works/pi-ai": "1.9.0",
+    "@earendil-works/pi-coding-agent": "1.9.0",
+    "highlight.js": "^11.11.1",
+    "lucide-react": "^0.511.0",
+    "marked": "^15.0.12",
+    "react": "^19.1.0",
+    "react-dom": "^19.1.0"
+  },
+  "devDependencies": {
+    "@lobehub/icons-static-svg": "^1.107.0",
+    "@tailwindcss/vite": "^4.1.4",
+    "@types/node": "^22.15.3",
+    "@types/react": "^19.1.2",
+    "@types/react-dom": "^19.1.2",
+    "@vitejs/plugin-react": "^4.4.1",
+    "electron": "^35.2.1",
+    "electron-vite": "^3.1.0",
+    "tailwindcss": "^4.1.4",
+    "typescript": "^5.8.3",
+    "vite": "^6.3.2"
+  }
+}

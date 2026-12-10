@@ -1,0 +1,23 @@
+# Dependencies & build outputs
+node_modules/
+out/
+dist/
+release/
+.vite/
+
+# Local runtime & user data
+.pi/
+*.log
+*.tmp
+*.bak
+
+# Environment & secrets
+.env
+.env.*
+auth.json
+models.json
+
+# OS artifacts
+.DS_Store
+Thumbs.db
+desktop.ini

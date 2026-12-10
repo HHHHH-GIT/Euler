@@ -1,0 +1,53 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      build_installer:
+        description: "Also build Windows Pi-Desktop-Setup.exe installer artifact"
+        required: false
+        default: "false"
+        type: boolean
+
+jobs:
+  verify:
+    name: Typecheck, Test & Build (Windows)
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Run regression tests
+        run: npm test
+
+      - name: Build Electron bundles
+        run: npm run build
+
+      - name: Build Windows Installer (optional)
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.build_installer }}
+        run: npm run package:installer
+
+      - name: Upload Installer Artifact
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.build_installer }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: Pi-Desktop-Setup-win-x64
+          path: |
+            release/Pi-Desktop-Setup.exe
+            release/release-manifest.json

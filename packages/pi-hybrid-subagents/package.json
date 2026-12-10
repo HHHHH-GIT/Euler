@@ -1,0 +1,11 @@
+{
+  "name": "pi-hybrid-subagents",
+  "version": "1.0.0",
+  "description": "Hybrid Codex-MAv2 + pi-subagents orchestration extension for Pi: in-process async child sessions, idle residency eviction, monotonic permission intersection & ExecPolicy, shared tree budgets, F-drive worktrees, durable artifacts, watchdog diff checks, and live FleetView.",
+  "type": "module",
+  "keywords": ["pi-package", "subagents", "multi-agent", "codex-harness"],
+  "pi": {
+    "extensions": ["./extensions/hybrid-subagents/index.ts"],
+    "prompts": ["./prompts/*.md"]
+  }
+}
