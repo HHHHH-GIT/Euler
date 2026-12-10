@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, realpathSync, rmSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
@@ -31,7 +31,8 @@ const TEST_TEMP_BASE = process.env.PI_TEST_TEMP_DIR || join(tmpdir(), "pi-deskto
 
 export function makeTempDir(prefix = "case") {
   mkdirSync(TEST_TEMP_BASE, { recursive: true });
-  const dir = join(TEST_TEMP_BASE, `${prefix}-${Date.now()}-${randomUUID().slice(0, 8)}`);
+  const canonicalBase = realpathSync.native(TEST_TEMP_BASE);
+  const dir = join(canonicalBase, `${prefix}-${Date.now()}-${randomUUID().slice(0, 8)}`);
   mkdirSync(dir, { recursive: true });
   return {
     dir,

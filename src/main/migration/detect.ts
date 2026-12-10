@@ -1,6 +1,6 @@
 import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, isAbsolute, join, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import type {
   DetectedMigrationSource,
   MigratableMcpItem,
@@ -50,10 +50,15 @@ function isDir(p: string): boolean {
 function resolvePhysicalDir(candidate: string): { path: string; viaJunction: boolean } | null {
   try {
     if (!existsSync(candidate)) return null;
-    const lst = lstatSync(candidate);
-    const real = realpathSync.native(candidate);
+    const abs = resolve(candidate);
+    const lst = lstatSync(abs);
+    const real = realpathSync.native(abs);
     if (!isDir(real)) return null;
-    const viaJunction = lst.isSymbolicLink() || real.toLowerCase() !== resolve(candidate).toLowerCase();
+    // Compare against `join(realpath(dirname), basename)` so parent Windows 8.3 short paths
+    // (such as C:\Users\RUNNER~1\... on CI) are never misclassified as directory junctions.
+    const parentReal = realpathSync.native(dirname(abs));
+    const expectedDirect = join(parentReal, basename(abs));
+    const viaJunction = lst.isSymbolicLink() || real.toLowerCase() !== expectedDirect.toLowerCase();
     return { path: real, viaJunction };
   } catch {
     return null;
