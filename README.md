@@ -6,7 +6,7 @@
 
 *A calm, self-contained desktop workbench for [Pi Coding Agent](https://github.com/earendil-works/pi) featuring live-streaming hybrid subagents, Codex-V2-style local long-term memory, lossless turn revert, and zero-AI programmatic migration from Claude Code, Codex & Antigravity.*
 
-[![CI](https://github.com/HHHHH-GIT/pi-desktop/actions/workflows/ci.yml/badge.svg)](https://github.com/HHHHH-GIT/pi-desktop/actions/workflows/ci.yml)
+[![CI](https://github.com/HHHHH-GIT/pi-desktop/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/HHHHH-GIT/pi-desktop/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-2563eb.svg)](LICENSE)
 [![Platform: Windows](https://img.shields.io/badge/Platform-Windows%2010%2F11-0f172a.svg)](#安装与快速开始)
 [![Pi SDK](https://img.shields.io/badge/Pi%20SDK-v1.9.0-10b981.svg)](package.json)
