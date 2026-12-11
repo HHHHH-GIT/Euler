@@ -277,7 +277,7 @@ test("detect, scan, and programmatically migrate Claude Code, Codex, and Antigra
     assert.equal(res.registeredWorkspaces.length, 2);
     const codexPiDir = encodePiSessionDir(piAgentDir, fx.projB);
     const codexOutFiles = existsSync(codexPiDir) ? readFileSync(join(codexPiDir, readdirSorted(codexPiDir)[0]), "utf8") : "";
-    assert.ok(codexOutFiles.includes("pi-desktop-import"));
+    assert.ok(codexOutFiles.includes("euler-import"));
     assert.ok(codexOutFiles.includes("call_orphan_no_out"));
     assert.ok(codexOutFiles.includes("导入记录中无工具输出"), "Missing tool output must synthesize paired toolResult");
 

@@ -322,7 +322,7 @@ export function Composer(props: ComposerProps) {
 
     for (const file of Array.from(dt.files || [])) {
       const resolvedPath =
-        window.piDesktopDrop?.getPathForFile(file) ||
+        window.eulerDrop?.getPathForFile(file) ||
         (file as File & { path?: string }).path ||
         "";
       if (resolvedPath) {
@@ -338,7 +338,7 @@ export function Composer(props: ComposerProps) {
           const blob = item.getAsFile();
           if (blob) {
             const resolvedPath =
-              window.piDesktopDrop?.getPathForFile(blob) ||
+              window.eulerDrop?.getPathForFile(blob) ||
               (blob as File & { path?: string }).path ||
               "";
             if (resolvedPath) localPaths.push(resolvedPath);
@@ -397,7 +397,7 @@ export function Composer(props: ComposerProps) {
     // read CF_HDROP / FileNameW / native clipboard image via Electron main process.
     const plainText = dt.getData("text/plain");
     if (!plainText) {
-      void window.piDesktop.readClipboardAttachments().then((items) => {
+      void window.euler.readClipboardAttachments().then((items) => {
         if (items.length > 0) onAddAttachments(items);
       });
     }
@@ -504,7 +504,7 @@ export function Composer(props: ComposerProps) {
             setIsDragOver(false);
             const files = Array.from(e.dataTransfer.files || []);
             const paths = files
-              .map((f) => window.piDesktopDrop?.getPathForFile(f) || (f as File & { path?: string }).path || "")
+              .map((f) => window.eulerDrop?.getPathForFile(f) || (f as File & { path?: string }).path || "")
               .filter(Boolean);
             if (paths.length > 0) {
               void onAttachPaths(paths);

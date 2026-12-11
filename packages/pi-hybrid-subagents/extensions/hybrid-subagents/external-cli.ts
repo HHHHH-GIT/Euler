@@ -39,7 +39,7 @@ export function getExternalCliPaths(runner: ExternalRunner) {
 		if (fs.statSync(piCandidate, { throwIfNoEntry: false })?.isFile()) return piCandidate;
 		return path.join(legacyScriptsDir, fileName);
 	};
-	const desktopHome = process.env.PI_DESKTOP_HOME?.trim();
+	const desktopHome = process.env.EULER_HOME?.trim() || process.env.PI_DESKTOP_HOME?.trim();
 	const defaultTemp = desktopHome
 		? path.join(desktopHome, "data", "external-cli", `pi-${name}`)
 		: path.join(os.tmpdir(), `pi-subagents-${name}`);
@@ -93,7 +93,7 @@ function resolveExternalTimeoutSeconds(): number {
 		const parsed = Number(envOverride);
 		if (Number.isFinite(parsed)) return Math.max(0, parsed);
 	}
-	if (process.env.PI_DESKTOP_GUI === "1") return 0;
+	if (process.env.EULER_GUI === "1" || process.env.PI_DESKTOP_GUI === "1") return 0;
 	return 300;
 }
 

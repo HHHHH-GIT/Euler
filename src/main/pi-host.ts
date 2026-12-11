@@ -10,7 +10,7 @@ import type {
   ChatMessage, ChatSubagentMailboxMeta, ChatToolCallBlock, ChatToolImage, ContextWindowSnapshot, CustomRelayProviderDto,
   DetectedMigrationSource, ExecutionPermissionMode, HostPushEvent, MemoryConfigDto, MemoryDashboardState,
   MigrationExecuteRequest, MigrationExecuteResult, MigrationScanResult, MigrationSourceId, ModelItem, PermissionDecision,
-  PermissionMode, PiDesktopApi, PlanProposal, ProviderAccountItem, QueuedMessagesSnapshot, RemoteModelCandidate,
+  PermissionMode, EulerApi, PlanProposal, ProviderAccountItem, QueuedMessagesSnapshot, RemoteModelCandidate,
   SessionSummary, SessionTreeNodeDto, SlashCommandItem, StreamingBehavior, SubagentFileArtifact, SubagentUsage,
   ThinkingLevel, TurnRevertPreview, TurnRevertResult, UserQuestionSubmission,
 } from "@shared/ipc";
@@ -39,9 +39,9 @@ import { diffFilesNoIndex, getGitDiff, getGitNumstatMap, getGitStatus } from "./
 type PiMessage = AgentSession["messages"][number];
 type PiImage = NonNullable<PromptOptions["images"]>[number];
 type PiAssistant = Extract<PiMessage, { role: "assistant" }>;
-type SettingsPatch = Parameters<PiDesktopApi["updateSettings"]>[0];
-type PromptPayload = Parameters<PiDesktopApi["sendPrompt"]>[0];
-type ChatResult = Awaited<ReturnType<PiDesktopApi["runSlashCommand"]>>;
+type SettingsPatch = Parameters<EulerApi["updateSettings"]>[0];
+type PromptPayload = Parameters<EulerApi["sendPrompt"]>[0];
+type ChatResult = Awaited<ReturnType<EulerApi["runSlashCommand"]>>;
 
 const attachmentHeading = "Attached files (use the read tool on these paths):";
 const builtins = [
@@ -773,7 +773,7 @@ export class PiHost {
 
   private change<T>(action: () => Promise<T>): Promise<T> {
     const result = this.lifecycle.then(() => {
-      if (this.closing) throw new Error("Pi Desktop is closing.");
+      if (this.closing) throw new Error("Euler is closing.");
       return action();
     });
     this.lifecycle = result.catch(() => undefined);
@@ -2179,7 +2179,7 @@ export class PiHost {
     void this.evictIdleSlots().catch(() => undefined);
   }
 
-  async addWorkspace(): ReturnType<PiDesktopApi["addWorkspace"]> {
+  async addWorkspace(): ReturnType<EulerApi["addWorkspace"]> {
     const path = await this.options.pickWorkspace();
     if (!path) return null;
     const state = await this.selectWorkspace(path);
@@ -2831,7 +2831,7 @@ export class PiHost {
     const slot = this.currentSlot;
     return this.hasFleet(slot) ? slot.bridge.getSubagentBudget() : Promise.resolve(null);
   }
-  updateSubagentBudget(update: Parameters<PiDesktopApi["updateSubagentBudget"]>[0]) {
+  updateSubagentBudget(update: Parameters<EulerApi["updateSubagentBudget"]>[0]) {
     return this.currentSlot.bridge.updateSubagentBudget(update);
   }
 
@@ -3059,7 +3059,7 @@ export class PiHost {
     });
   }
 
-  async saveModelsJson(raw: string): ReturnType<PiDesktopApi["saveModelsJson"]> {
+  async saveModelsJson(raw: string): ReturnType<EulerApi["saveModelsJson"]> {
     try {
       const models = await this.change(async () => {
         this.requireIdle();
@@ -3234,7 +3234,7 @@ export class PiHost {
 
       void (async () => {
         try {
-          await modelsRuntime.login(providerId, authType, interaction, { agentName: "Pi Desktop" });
+          await modelsRuntime.login(providerId, authType, interaction, { agentName: "Euler" });
           try {
             await modelsRuntime.refresh({
               providers: [providerId],
@@ -3463,7 +3463,7 @@ export class PiHost {
     }
   }
 
-  async changePackage(source: string, install: boolean): ReturnType<PiDesktopApi["installPackage"]> {
+  async changePackage(source: string, install: boolean): ReturnType<EulerApi["installPackage"]> {
     try {
       const packages = await this.change(async () => {
         this.requireIdle();
@@ -3478,7 +3478,7 @@ export class PiHost {
     }
   }
 
-  async changeMcpServer(change: (store: SettingsStore, cwd: string) => ReturnType<SettingsStore["listMcpServers"]>): ReturnType<PiDesktopApi["upsertMcpServer"]> {
+  async changeMcpServer(change: (store: SettingsStore, cwd: string) => ReturnType<SettingsStore["listMcpServers"]>): ReturnType<EulerApi["upsertMcpServer"]> {
     try {
       const servers = await this.change(async () => {
         this.requireIdle();

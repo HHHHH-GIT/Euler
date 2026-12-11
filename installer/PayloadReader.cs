@@ -4,7 +4,7 @@ using System.IO.Compression;
 using System.Text;
 using System.Threading;
 
-namespace PiDesktopSetup
+namespace EulerSetup
 {
     internal sealed class PayloadDescriptor
     {
@@ -76,13 +76,13 @@ namespace PiDesktopSetup
     internal static class PayloadReader
     {
         // Footer layout (64 bytes at EOF):
-        // [0..7]   ASCII magic "PISETUP1"
+        // [0..7]   ASCII magic "EULERST1"
         // [8..15]  Int64 LE payloadOffset
         // [16..23] Int64 LE payloadLength
         // [24..43] UTF-8 appVersion (zero-padded, 20 bytes)
         // [44..63] UTF-8 piVersion  (zero-padded, 20 bytes)
         private const int FooterBytes = 64;
-        private const string Magic = "PISETUP1";
+        private const string Magic = "EULERST1";
 
         public static PayloadDescriptor Inspect(string exePath)
         {

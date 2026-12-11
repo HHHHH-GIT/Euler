@@ -11,7 +11,7 @@ using System.Windows.Markup;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 
-namespace PiDesktopSetup
+namespace EulerSetup
 {
     internal sealed class SetupController
     {
@@ -129,10 +129,9 @@ namespace PiDesktopSetup
                 if (!string.IsNullOrWhiteSpace(picked))
                 {
                     string name = Path.GetFileName(picked.TrimEnd('\\', '/'));
-                    if (!string.Equals(name, "PiDesktop", StringComparison.OrdinalIgnoreCase) &&
-                        !string.Equals(name, "Pi Desktop", StringComparison.OrdinalIgnoreCase))
+                    if (!string.Equals(name, "Euler", StringComparison.OrdinalIgnoreCase))
                     {
-                        picked = Path.Combine(picked, "PiDesktop");
+                        picked = Path.Combine(picked, "Euler");
                     }
                     _installDirInput.Text = picked;
                 }
@@ -165,7 +164,7 @@ namespace PiDesktopSetup
             {
                 if (_launchAfterToggle.IsChecked == true && !string.IsNullOrEmpty(_installedDir))
                 {
-                    string appExe = Path.Combine(_installedDir, "app", "Pi Desktop.exe");
+                    string appExe = Path.Combine(_installedDir, "app", "Euler.exe");
                     if (File.Exists(appExe))
                     {
                         try
@@ -200,7 +199,7 @@ namespace PiDesktopSetup
 
             if (_uninstallMode)
             {
-                _window.Title = "卸载 Pi Desktop";
+                _window.Title = "卸载 Euler";
                 _installStepper.Visibility = Visibility.Collapsed;
                 _leftHighlights.Visibility = Visibility.Collapsed;
                 _uninstallSideNote.Visibility = Visibility.Visible;
@@ -220,7 +219,7 @@ namespace PiDesktopSetup
         {
             if (_busy)
             {
-                var r = MessageBox.Show(_window, "操作正在进行中，确定要中止吗？", "Pi Desktop", MessageBoxButton.YesNo, MessageBoxImage.Question);
+                var r = MessageBox.Show(_window, "操作正在进行中，确定要中止吗？", "Euler", MessageBoxButton.YesNo, MessageBoxImage.Question);
                 if (r != MessageBoxResult.Yes) return;
                 if (_installCts != null) _installCts.Cancel();
             }
@@ -381,7 +380,7 @@ namespace PiDesktopSetup
             bool keepData = _keepDataToggle.IsChecked == true;
             string root = _uninstallRoot;
             _busy = true;
-            _progressTitleText.Text = "正在卸载 Pi Desktop";
+            _progressTitleText.Text = "正在卸载 Euler";
             _cancelInstallBtn.Visibility = Visibility.Collapsed;
             ShowPage(_pageProgress);
             UpdateProgress(15, "正在移除快捷方式与注册项…", "步骤 1 / 3", "");
@@ -396,7 +395,7 @@ namespace PiDesktopSetup
             }
             catch (Exception ex)
             {
-                MessageBox.Show(_window, "卸载过程中出现错误：" + ex.Message, "Pi Desktop", MessageBoxButton.OK, MessageBoxImage.Error);
+                MessageBox.Show(_window, "卸载过程中出现错误：" + ex.Message, "Euler", MessageBoxButton.OK, MessageBoxImage.Error);
                 ShowPage(_pageUninstall);
             }
             finally
@@ -428,11 +427,11 @@ namespace PiDesktopSetup
                     }
                     catch (UnauthorizedAccessException)
                     {
-                        throw new InvalidOperationException("检测到 Pi Desktop 正在运行，请先关闭所有 Pi Desktop 窗口后再重新点击安装。");
+                        throw new InvalidOperationException("检测到 Euler 正在运行，请先关闭所有 Euler 窗口后再重新点击安装。");
                     }
                     catch (IOException)
                     {
-                        throw new InvalidOperationException("检测到旧版程序文件正被占用，请先关闭正在运行的 Pi Desktop 窗口后再试。");
+                        throw new InvalidOperationException("检测到旧版程序文件正被占用，请先关闭正在运行的 Euler 窗口后再试。");
                     }
                 }
             }
@@ -442,7 +441,7 @@ namespace PiDesktopSetup
                 int pct = 6 + (int)Math.Round((idx / (double)Math.Max(1, total)) * 82.0);
                 string stage = entryName.StartsWith("pi-runtime/", StringComparison.OrdinalIgnoreCase)
                     ? "正在部署内置 Pi 内核与子代理扩展…"
-                    : "正在解压 Pi Desktop 主程序…";
+                    : "正在解压 Euler 主程序…";
                 if (progress != null)
                 {
                     progress(pct, stage, string.Format("{0:N0} / {1:N0} 个文件", idx, total), entryName);
@@ -457,7 +456,7 @@ namespace PiDesktopSetup
             string uninstallExe = Path.Combine(targetDir, "Uninstall.exe");
             PayloadReader.WriteUninstallerStub(payload, uninstallExe);
 
-            string appExe = Path.Combine(targetDir, "app", "Pi Desktop.exe");
+            string appExe = Path.Combine(targetDir, "app", "Euler.exe");
             string iconPath = Path.Combine(targetDir, "app", "resources", "icon.ico");
             if (!File.Exists(iconPath)) iconPath = appExe;
 
@@ -468,23 +467,23 @@ namespace PiDesktopSetup
                     appExe,
                     Path.Combine(targetDir, "app"),
                     iconPath,
-                    "Pi Desktop — 内置 Pi 内核的智能体工作台");
+                    "Euler — 多智能体编程工作台");
             }
             if (createStartMenu)
             {
                 string menuDir = WindowsShell.StartMenuFolderPath();
                 WindowsShell.CreateShortcut(
-                    Path.Combine(menuDir, "Pi Desktop.lnk"),
+                    Path.Combine(menuDir, "Euler.lnk"),
                     appExe,
                     Path.Combine(targetDir, "app"),
                     iconPath,
-                    "Pi Desktop");
+                    "Euler");
                 WindowsShell.CreateShortcut(
-                    Path.Combine(menuDir, "卸载 Pi Desktop.lnk"),
+                    Path.Combine(menuDir, "卸载 Euler.lnk"),
                     uninstallExe,
                     targetDir,
                     iconPath,
-                    "卸载 Pi Desktop");
+                    "卸载 Euler");
             }
 
             WindowsShell.RegisterAddRemovePrograms(targetDir, payload.AppVersion, uninstallExe, iconPath);
@@ -576,14 +575,14 @@ namespace PiDesktopSetup
             {
                 if (xamlStream == null)
                 {
-                    MessageBox.Show("安装程序界面资源缺失。", "Pi Desktop", MessageBoxButton.OK, MessageBoxImage.Error);
+                    MessageBox.Show("安装程序界面资源缺失。", "Euler", MessageBoxButton.OK, MessageBoxImage.Error);
                     return 2;
                 }
                 win = (Window)XamlReader.Load(xamlStream);
             }
 
             // Load embedded window icon if present
-            using (Stream iconStream = Assembly.GetExecutingAssembly().GetManifestResourceStream("pi-desktop.ico"))
+            using (Stream iconStream = Assembly.GetExecutingAssembly().GetManifestResourceStream("euler.ico"))
             {
                 if (iconStream != null)
                 {

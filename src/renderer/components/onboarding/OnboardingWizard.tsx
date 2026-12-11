@@ -4,6 +4,7 @@ import type { ModelItem, ThemeMode } from "@shared/ipc";
 import { AuroraBackdrop } from "./AuroraBackdrop";
 import { ModelSetupStep } from "./ModelSetupStep";
 import { MigrationStep } from "./MigrationStep";
+import { EulerIdentityFormula, EulerLogo } from "../EulerLogo";
 
 export interface OnboardingWizardProps {
   theme: ThemeMode;
@@ -49,11 +50,9 @@ export function OnboardingWizard({
       {/* Custom Frameless Drag Bar */}
       <header className="pi-drag-region relative z-20 flex h-[46px] shrink-0 items-center justify-between pl-5 pr-0">
         <div className="flex items-center gap-2.5">
-          <div className="flex h-6 w-6 items-center justify-center rounded-[7px] bg-[var(--accent)] text-[14px] font-bold text-white shadow-[0_2px_8px_rgba(37,99,235,0.3)]">
-            π
-          </div>
-          <span className="text-[13px] font-semibold tracking-[-0.01em] text-[var(--text-primary)]">
-            Pi Agent Desktop
+          <EulerLogo size={24} />
+          <span className="text-[13.5px] font-semibold tracking-[-0.01em] text-[var(--text-primary)]">
+            Euler
           </span>
         </div>
 
@@ -99,24 +98,22 @@ export function OnboardingWizard({
       <main className="relative z-10 min-h-0 flex-1 overflow-hidden">
         {step === 1 && (
           <div className="flex h-full w-full flex-col items-center justify-center px-6 pb-12 text-center">
-            <div
-              className="flex h-16 w-16 items-center justify-center rounded-[20px] text-[34px] font-bold text-white shadow-[0_16px_42px_rgba(37,99,235,0.28)]"
-              style={{
-                background: "linear-gradient(135deg, #2563eb 0%, #4f46e5 100%)",
-              }}
-            >
-              π
-            </div>
+            <EulerLogo
+              size={68}
+              className="rounded-[18px] shadow-[0_18px_40px_rgba(15,23,42,0.18)]"
+            />
 
             <h1
               data-testid="onboarding-welcome-title"
               className="m-0 mt-7 text-[36px] font-semibold tracking-[-0.03em] text-[var(--text-primary)] sm:text-[42px]"
             >
-              欢迎使用 PI Agent Desktop
+              欢迎使用 Euler
             </h1>
 
-            <p className="m-0 mt-3.5 max-w-[480px] text-[15px] leading-relaxed text-[var(--text-secondary)]">
-              内置 Pi {piVersion} 内核与多引擎子代理工作台。只需两步完成模型连接与历史数据导入，即可开始高效开发。
+            <EulerIdentityFormula piVersion={piVersion} className="mt-2.5" />
+
+            <p className="m-0 mt-1.5 max-w-[480px] text-[15px] leading-relaxed text-[var(--text-secondary)]">
+              内置 Pi {piVersion} 内核的多智能体编程工作台。只需两步完成模型连接与历史数据导入，即可开始高效开发。
             </p>
 
             <div className="mt-9 flex items-center gap-3">

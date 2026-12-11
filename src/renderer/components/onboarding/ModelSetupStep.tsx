@@ -161,7 +161,7 @@ export function ModelSetupStep({
   const loadAccounts = async () => {
     setLoadingAccounts(true);
     try {
-      const list = await window.piDesktop.listProviderAccounts();
+      const list = await window.euler.listProviderAccounts();
       setAccounts(list);
     } catch (err) {
       flash(err instanceof Error ? err.message : String(err), true);
@@ -175,7 +175,7 @@ export function ModelSetupStep({
   }, []);
 
   useEffect(() => {
-    const off = window.piDesktop.onHostEvent((hostEv) => {
+    const off = window.euler.onHostEvent((hostEv) => {
       if (hostEv.type !== "auth_login_event") return;
       const ev: AuthLoginPushEvent = hostEv.event;
       setOauthFlow((prev) => {
@@ -289,7 +289,7 @@ export function ModelSetupStep({
     setNotice(null);
     setBusyProviderId(providerId);
     try {
-      const res = await window.piDesktop.startProviderLogin(providerId, "oauth");
+      const res = await window.euler.startProviderLogin(providerId, "oauth");
       if (!res.ok) flash(res.error || "无法启动官方登录。", true);
     } finally {
       setBusyProviderId(null);
@@ -299,7 +299,7 @@ export function ModelSetupStep({
   const handleLogoutProvider = async (providerId: string) => {
     setBusyProviderId(providerId);
     try {
-      const res = await window.piDesktop.logoutProvider(providerId);
+      const res = await window.euler.logoutProvider(providerId);
       if (res.ok) {
         if (res.providers) setAccounts(res.providers);
         await onRefreshBootstrap();
@@ -320,7 +320,7 @@ export function ModelSetupStep({
     setSavingApiKey(true);
     setNotice(null);
     try {
-      const res = await window.piDesktop.saveProviderApiKey(apiKeyProviderId, apiKeyValue.trim());
+      const res = await window.euler.saveProviderApiKey(apiKeyProviderId, apiKeyValue.trim());
       if (!res.ok) {
         flash(res.error || "保存 API Key 失败。", true);
         return;
@@ -343,7 +343,7 @@ export function ModelSetupStep({
     setFetchingModels(true);
     setNotice(null);
     try {
-      const res = await window.piDesktop.fetchRemoteModels({
+      const res = await window.euler.fetchRemoteModels({
         baseUrl: relayBaseUrl.trim(),
         apiKey: relayApiKey.trim() || undefined,
         api: relayProtocol,
@@ -393,7 +393,7 @@ export function ModelSetupStep({
     setNotice(null);
     try {
       const metaById = new Map(fetchedModels.map((m) => [m.id, m]));
-      const res = await window.piDesktop.upsertCustomProvider({
+      const res = await window.euler.upsertCustomProvider({
         id,
         name: id,
         api: relayProtocol,
@@ -1013,7 +1013,7 @@ export function ModelSetupStep({
               <button
                 type="button"
                 onClick={() => {
-                  if (oauthFlow.status === "running") void window.piDesktop.cancelProviderLogin(oauthFlow.flowId);
+                  if (oauthFlow.status === "running") void window.euler.cancelProviderLogin(oauthFlow.flowId);
                   setOauthFlow(null);
                 }}
                 className="rounded-md p-1 text-[var(--text-muted)] hover:bg-[var(--bg-hover)]"
@@ -1047,7 +1047,7 @@ export function ModelSetupStep({
             {oauthFlow.authUrl && (
               <button
                 type="button"
-                onClick={() => void window.piDesktop.openExternalUrl(oauthFlow.authUrl!)}
+                onClick={() => void window.euler.openExternalUrl(oauthFlow.authUrl!)}
                 className="inline-flex w-full items-center justify-center gap-1.5 rounded-[9px] border border-[var(--accent)]/40 bg-[var(--accent-soft)] py-2 text-[12.5px] font-medium text-[var(--accent)] hover:bg-[var(--accent)] hover:text-white"
               >
                 <ExternalLink className="h-3.5 w-3.5" />
@@ -1077,7 +1077,7 @@ export function ModelSetupStep({
                     type="button"
                     onClick={() => {
                       if (!oauthFlow.prompt) return;
-                      void window.piDesktop.submitProviderLoginPrompt(
+                      void window.euler.submitProviderLoginPrompt(
                         oauthFlow.flowId,
                         oauthFlow.prompt.promptId,
                         promptInput,
@@ -1095,7 +1095,7 @@ export function ModelSetupStep({
               <button
                 type="button"
                 onClick={() => {
-                  if (oauthFlow.status === "running") void window.piDesktop.cancelProviderLogin(oauthFlow.flowId);
+                  if (oauthFlow.status === "running") void window.euler.cancelProviderLogin(oauthFlow.flowId);
                   setOauthFlow(null);
                 }}
                 className="rounded-[9px] bg-[var(--accent)] px-4 py-1.5 text-[12.5px] font-medium text-[var(--accent-ink)]"

@@ -152,7 +152,7 @@ export const MarkdownView = React.memo(function MarkdownView({
         if (anchor.dataset.externalLink) {
           e.preventDefault();
           e.stopPropagation();
-          void window.piDesktop.openExternalUrl(decodeURIComponent(anchor.dataset.externalLink));
+          void window.euler.openExternalUrl(decodeURIComponent(anchor.dataset.externalLink));
           return;
         }
         const href = anchor.getAttribute("href");

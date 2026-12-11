@@ -60,7 +60,7 @@ function tryReadMarker(dir: string): InstallRootMarker | undefined {
 }
 
 function detectInstallRoot(execPath: string, env: NodeJS.ProcessEnv): { root: string; marker: InstallRootMarker } | undefined {
-  const explicitHome = env.PI_DESKTOP_HOME?.trim();
+  const explicitHome = env.EULER_HOME?.trim() || env.PI_DESKTOP_HOME?.trim();
   if (explicitHome && isAbsolute(explicitHome)) {
     const resolved = resolve(explicitHome);
     return { root: resolved, marker: tryReadMarker(resolved) ?? { mode: "portable" } };
@@ -69,7 +69,7 @@ function detectInstallRoot(execPath: string, env: NodeJS.ProcessEnv): { root: st
   const execDir = dirname(resolve(execPath));
   const candidates = [
     execDir,
-    dirname(execDir), // Standard installer layout: <INSTALL_DIR>\app\Pi Desktop.exe
+    dirname(execDir), // Standard installer layout: <INSTALL_DIR>\app\Euler.exe
     dirname(dirname(execDir)),
   ];
   for (const candidate of candidates) {
@@ -90,14 +90,14 @@ function isDir(dir: string): boolean {
 }
 
 /**
- * Resolve all Pi Desktop & Pi runtime paths.
+ * Resolve all Euler & Pi runtime paths.
  *
  * Priority:
- * 1. Explicit `PI_DESKTOP_HOME` env var OR `install-root.json` beside/above `process.execPath`
+ * 1. Explicit `EULER_HOME` (or legacy `PI_DESKTOP_HOME`) env var OR `install-root.json` beside/above `process.execPath`
  *    -> Self-contained portable/installed layout where 100% of app + kernel + data + cache + temp
  *       stay inside `<INSTALL_DIR>`.
  * 2. Standard / Dev mode -> respects `PI_CODING_AGENT_DIR` (falling back to `~/.pi/agent`) and
- *    optional overrides (`PI_RUNTIME_DIR`, `PI_DESKTOP_BASE_TEMP`, `PI_NPM_CACHE`, `PI_SUBAGENTS_WORKTREES_DIR`),
+ *    optional overrides (`PI_RUNTIME_DIR`, `EULER_BASE_TEMP`, `PI_NPM_CACHE`, `PI_SUBAGENTS_WORKTREES_DIR`),
  *    keeping desktop state cleanly under `<agentDir>/desktop-data` unless overridden.
  */
 export function resolveRuntimePaths(options?: ResolveRuntimePathsOptions): RuntimePaths {
@@ -116,8 +116,9 @@ export function resolveRuntimePaths(options?: ResolveRuntimePathsOptions): Runti
     const agentDir = env.PI_CODING_AGENT_DIR?.trim()
       ? resolve(env.PI_CODING_AGENT_DIR.trim())
       : join(dataRoot, "pi");
-    const baseTemp = env.PI_DESKTOP_BASE_TEMP?.trim()
-      ? resolve(env.PI_DESKTOP_BASE_TEMP.trim())
+    const baseTempOverride = env.EULER_BASE_TEMP?.trim() || env.PI_DESKTOP_BASE_TEMP?.trim();
+    const baseTemp = baseTempOverride
+      ? resolve(baseTempOverride)
       : dataRoot;
     const bundledSubagentsDir = join(piRuntimeDir, "packages", "pi-hybrid-subagents");
 
@@ -147,8 +148,9 @@ export function resolveRuntimePaths(options?: ResolveRuntimePathsOptions): Runti
     : isDir(join(agentDir, "install"))
       ? join(agentDir, "install")
       : cwd;
-  const baseTemp = env.PI_DESKTOP_BASE_TEMP?.trim()
-    ? resolve(env.PI_DESKTOP_BASE_TEMP.trim())
+  const devBaseTempOverride = env.EULER_BASE_TEMP?.trim() || env.PI_DESKTOP_BASE_TEMP?.trim();
+  const baseTemp = devBaseTempOverride
+    ? resolve(devBaseTempOverride)
     : join(agentDir, "desktop-data");
   const repoSubagents = join(cwd, "packages", "pi-hybrid-subagents");
 
@@ -189,10 +191,12 @@ export function applyRuntimePathsToProcess(paths: RuntimePaths): void {
   }
 
   if (paths.installRoot) {
+    process.env.EULER_HOME = paths.installRoot;
     process.env.PI_DESKTOP_HOME = paths.installRoot;
   }
   process.env.PI_CODING_AGENT_DIR = paths.agentDir;
   process.env.PI_RUNTIME_DIR = paths.piRuntimeDir;
+  process.env.EULER_GUI = "1";
   process.env.PI_DESKTOP_GUI = "1";
   process.env.PI_SUBAGENTS_WORKTREES_DIR = paths.worktreesDir;
   process.env.PI_SUBAGENTS_TEMP_DIR = paths.tempDir;

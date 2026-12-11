@@ -125,7 +125,7 @@ export function buildPiSessionJsonlLines(
   pushEntry({
     type: "custom",
     timestamp: new Date().toISOString(),
-    customType: "pi-desktop-import",
+    customType: "euler-import",
     data: {
       source: session.source,
       sourceId: session.sourceId,

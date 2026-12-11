@@ -1,16 +1,16 @@
 import { contextBridge, ipcRenderer, webUtils } from "electron";
-import type { HostPushEvent, PiDesktopApi } from "@shared/ipc";
+import type { HostPushEvent, EulerApi } from "@shared/ipc";
 
-const prefix = "pi-desktop:";
+const prefix = "euler:";
 
-function invoke<K extends keyof Omit<PiDesktopApi, "onHostEvent">>(
+function invoke<K extends keyof Omit<EulerApi, "onHostEvent">>(
   method: K,
-): PiDesktopApi[K] {
+): EulerApi[K] {
   return ((...args: unknown[]) =>
-    ipcRenderer.invoke(prefix + method, ...args)) as PiDesktopApi[K];
+    ipcRenderer.invoke(prefix + method, ...args)) as EulerApi[K];
 }
 
-const api: PiDesktopApi = {
+const api: EulerApi = {
   bootstrap: invoke("bootstrap"),
   addWorkspace: invoke("addWorkspace"),
   selectWorkspace: invoke("selectWorkspace"),
@@ -114,8 +114,8 @@ const api: PiDesktopApi = {
   },
 };
 
-contextBridge.exposeInMainWorld("piDesktop", api);
-contextBridge.exposeInMainWorld("piDesktopDrop", {
+contextBridge.exposeInMainWorld("euler", api);
+contextBridge.exposeInMainWorld("eulerDrop", {
   getPathForFile: (file: File) => {
     try {
       return webUtils.getPathForFile(file);

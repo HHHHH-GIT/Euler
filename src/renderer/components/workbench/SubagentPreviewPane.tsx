@@ -374,7 +374,7 @@ export function SubagentPreviewPane({
     setHistoryLoading(true);
     setHistoryError("");
     try {
-      const list = await window.piDesktop.listHistoricalSubagents(activeWorkspace);
+      const list = await window.euler.listHistoricalSubagents(activeWorkspace);
       setHistoryItems(list);
     } catch (reason) {
       setHistoryError(reason instanceof Error ? reason.message : String(reason));
@@ -393,7 +393,7 @@ export function SubagentPreviewPane({
     setAdoptingId(item.record.id);
     setHistoryError("");
     try {
-      const res = await window.piDesktop.adoptHistoricalSubagent(item.record.id, item.parentSessionTag);
+      const res = await window.euler.adoptHistoricalSubagent(item.record.id, item.parentSessionTag);
       if (!res.ok) throw new Error(res.error || "无法接入该历史子代理");
       setHistoryOpen(false);
       onSelectAgent(item.record.id);
@@ -461,7 +461,7 @@ export function SubagentPreviewPane({
     setInspecting(true);
     setInspectionError("");
     try {
-      const result = await window.piDesktop.inspectSubagent(record.id, "files");
+      const result = await window.euler.inspectSubagent(record.id, "files");
       if (!result.ok) throw new Error(result.error || "无法读取文件产出列表");
       setFileArtifacts(result.fileArtifacts ?? record.fileArtifacts ?? []);
     } catch (reason) {
@@ -477,7 +477,7 @@ export function SubagentPreviewPane({
     setInspecting(true);
     setInspectionError("");
     try {
-      const result = await window.piDesktop.inspectSubagent(record.id, "diff");
+      const result = await window.euler.inspectSubagent(record.id, "diff");
       if (!result.ok) throw new Error(result.error || "无法读取差异内容");
       setDiffText(result.content || "");
     } catch (reason) {
@@ -502,9 +502,9 @@ export function SubagentPreviewPane({
     setArtifactFilePreview(null);
     try {
       const [diffRes, previewRes] = await Promise.all([
-        window.piDesktop.getGitDiff(record.cwd, item.relativePath).catch(() => ""),
+        window.euler.getGitDiff(record.cwd, item.relativePath).catch(() => ""),
         item.status !== "deleted"
-          ? window.piDesktop.readFilePreview(item.path).catch(() => null)
+          ? window.euler.readFilePreview(item.path).catch(() => null)
           : Promise.resolve(null),
       ]);
       setArtifactDiff(diffRes);
@@ -582,7 +582,7 @@ export function SubagentPreviewPane({
 
   const handleAttachPaths = async (paths: string[]) => {
     try {
-      const picked = await window.piDesktop.attachPaths(paths);
+      const picked = await window.euler.attachPaths(paths);
       if (picked.length > 0) setAttachments((prev) => [...prev, ...picked]);
     } catch {
       // Ignore invalid drag/paste paths
@@ -596,7 +596,7 @@ export function SubagentPreviewPane({
     const imageBlobs: File[] = [];
     for (const file of Array.from(dt.files || [])) {
       const resolvedPath =
-        window.piDesktopDrop?.getPathForFile(file) ||
+        window.eulerDrop?.getPathForFile(file) ||
         (file as File & { path?: string }).path ||
         "";
       if (resolvedPath) localPaths.push(resolvedPath);
@@ -608,7 +608,7 @@ export function SubagentPreviewPane({
           const blob = item.getAsFile();
           if (blob) {
             const resolvedPath =
-              window.piDesktopDrop?.getPathForFile(blob) ||
+              window.eulerDrop?.getPathForFile(blob) ||
               (blob as File & { path?: string }).path ||
               "";
             if (resolvedPath) localPaths.push(resolvedPath);
@@ -653,7 +653,7 @@ export function SubagentPreviewPane({
       return;
     }
     if (!dt.getData("text/plain")) {
-      void window.piDesktop.readClipboardAttachments().then((items) => {
+      void window.euler.readClipboardAttachments().then((items) => {
         if (items.length > 0) setAttachments((prev) => [...prev, ...items]);
       });
     }
@@ -1142,7 +1142,7 @@ export function SubagentPreviewPane({
                               title="在资源管理器中显示"
                               onClick={(e) => {
                                 e.stopPropagation();
-                                void window.piDesktop.revealInExplorer(item.path);
+                                void window.euler.revealInExplorer(item.path);
                               }}
                               className="hidden rounded p-1 text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] group-hover:inline-flex"
                             >
@@ -1198,7 +1198,7 @@ export function SubagentPreviewPane({
                 </div>
                 <button
                   type="button"
-                  onClick={() => void window.piDesktop.revealInExplorer(selectedArtifact.path)}
+                  onClick={() => void window.euler.revealInExplorer(selectedArtifact.path)}
                   title="在资源管理器中打开"
                   aria-label="在资源管理器中打开"
                   className="shrink-0 rounded p-1 text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
@@ -1207,7 +1207,7 @@ export function SubagentPreviewPane({
                 </button>
                 <button
                   type="button"
-                  onClick={() => void window.piDesktop.openPathWithDefaultApp(selectedArtifact.path)}
+                  onClick={() => void window.euler.openPathWithDefaultApp(selectedArtifact.path)}
                   title="使用默认应用打开"
                   aria-label="使用默认应用打开"
                   className="shrink-0 rounded p-1 text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
@@ -1348,7 +1348,7 @@ export function SubagentPreviewPane({
             setIsDragOver(false);
             const files = Array.from(e.dataTransfer.files || []);
             const paths = files
-              .map((f) => window.piDesktopDrop?.getPathForFile(f) || (f as File & { path?: string }).path || "")
+              .map((f) => window.eulerDrop?.getPathForFile(f) || (f as File & { path?: string }).path || "")
               .filter(Boolean);
             if (paths.length > 0) void handleAttachPaths(paths);
           }}
@@ -1429,7 +1429,7 @@ export function SubagentPreviewPane({
                 type="button"
                 disabled={isExternalRunning}
                 onClick={async () => {
-                  const picked = await window.piDesktop.pickAttachments();
+                  const picked = await window.euler.pickAttachments();
                   if (picked.length > 0) setAttachments((prev) => [...prev, ...picked]);
                 }}
                 title="上传文件或图片"

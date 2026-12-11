@@ -79,7 +79,8 @@ const SKIP_BUILD = process.argv.includes("--skip-build");
 const KEEP_STAGING = process.argv.includes("--keep-staging");
 
 // ---------------------------------------------------------------------------
-// 1. Pure-Node Crisp Anti-Aliased PNG + ICO Generator (Blue Squircle + White π)
+// 1. Pure-Node Z-Buffered 3D Euler Helix PNG + ICO Generator
+//    Matte Obsidian Squircle + 3D Helix e^(i*theta) = cos(theta) + i*sin(theta)
 // ---------------------------------------------------------------------------
 
 const CRC_TABLE = (() => {
@@ -134,64 +135,218 @@ function roundedRectSdf(px, py, cx, cy, hw, hh, r) {
   return Math.hypot(Math.max(qx, 0), Math.max(qy, 0)) + Math.min(Math.max(qx, qy), 0) - r;
 }
 
-function isInsidePiGlyph(nx, ny) {
-  // Normalized coordinates in [-1, 1] inside the icon badge
-  // Top crossbar: y in [-0.36, -0.20], x in [-0.46, 0.46] with slight serif flare
-  if (ny >= -0.36 && ny <= -0.20 && nx >= -0.46 && nx <= 0.46) return true;
-  // Left leg: slight taper/curve downward
-  const leftCenter = -0.22 - Math.max(0, (ny - 0.15) * 0.28);
-  if (ny >= -0.22 && ny <= 0.44 && Math.abs(nx - leftCenter) <= 0.085) return true;
-  // Right leg: vertical stem with subtle bottom foot hook right
-  if (ny >= -0.22 && ny <= 0.34 && Math.abs(nx - 0.21) <= 0.085) return true;
-  if (ny >= 0.26 && ny <= 0.44 && nx >= 0.125 && nx <= 0.41) {
-    // Smooth rounded foot curve
-    const dx = (nx - 0.295) / 0.16;
-    const dy = (ny - 0.31) / 0.13;
-    if (dx * dx + dy * dy <= 1.2) return true;
-  }
-  return false;
+function clamp(v, lo, hi) {
+  return v < lo ? lo : v > hi ? hi : v;
 }
 
-function renderPiIconPng(size) {
+function smoothstep(edge0, edge1, x) {
+  const t = clamp((x - edge0) / (edge1 - edge0), 0, 1);
+  return t * t * (3 - 2 * t);
+}
+
+function distToSegT(px, py, ax, ay, bx, by) {
+  const abx = bx - ax;
+  const aby = by - ay;
+  const lenSq = abx * abx + aby * aby;
+  const t = lenSq > 1e-12 ? clamp(((px - ax) * abx + (py - ay) * aby) / lenSq, 0, 1) : 0;
+  return { dist: Math.hypot(px - (ax + abx * t), py - (ay + aby * t)), t };
+}
+
+const EULER_HELIX_CFG = {
+  bgTop: [21, 22, 26],
+  bgBot: [12, 13, 16],
+  border: [255, 255, 255],
+  borderAlpha: 0.11,
+  toneBack: [98, 106, 120],
+  toneFront: [250, 250, 252],
+  axis: [255, 255, 255],
+  axisAlpha: 0.25,
+  axisLen: 0.72,
+  axisOvershoot: 1.20,
+  radius: 0.35,
+  turns: 2.5,
+  thetaStart: 0.0,
+  yaw: 0.76,
+  tilt: -0.66,
+  perspStrength: 0.10,
+  strokeWidth: 0.052,
+  gapWidth: 0.036,
+  axisWidth: 0.016,
+};
+
+function projectEulerPoint(u, re, im) {
+  const c = EULER_HELIX_CFG;
+  const px = c.axisLen * u;
+  const py = -c.radius * re;
+  const pz = c.radius * im;
+  const qx = px * Math.cos(c.yaw) + pz * Math.sin(c.yaw);
+  const qy = py;
+  const qz = -px * Math.sin(c.yaw) + pz * Math.cos(c.yaw);
+  const sx = qx * Math.cos(c.tilt) - qy * Math.sin(c.tilt);
+  const sy = qx * Math.sin(c.tilt) + qy * Math.cos(c.tilt);
+  const persp = 1 / (1 - qz * c.perspStrength);
+  return { x: sx * persp, y: sy * persp, z: qz, localZ: im };
+}
+
+function renderEulerIconPng(size) {
+  const c = EULER_HELIX_CFG;
   const rgba = Buffer.alloc(size * size * 4);
-  const sub = 3; // 3x3 supersampling for crisp edges
-  const pad = size * 0.06;
+  const samples = 260;
+  const pts = [];
+  for (let i = 0; i <= samples; i++) {
+    const f = i / samples;
+    const u = -1 + 2 * f;
+    const theta = c.thetaStart + f * c.turns * Math.PI * 2;
+    pts.push({ ...projectEulerPoint(u, Math.cos(theta), Math.sin(theta)), f });
+  }
+
+  let minX = 1e9, maxX = -1e9, minY = 1e9, maxY = -1e9, zMin = 1e9, zMax = -1e9;
+  for (const p of pts) {
+    if (p.x < minX) minX = p.x;
+    if (p.x > maxX) maxX = p.x;
+    if (p.y < minY) minY = p.y;
+    if (p.y > maxY) maxY = p.y;
+    if (p.z < zMin) zMin = p.z;
+    if (p.z > zMax) zMax = p.z;
+  }
+  const cx = (minX + maxX) * 0.5;
+  const cy = (minY + maxY) * 0.5;
+  for (const p of pts) {
+    p.x -= cx;
+    p.y -= cy;
+  }
+
+  const aStart = projectEulerPoint(-c.axisOvershoot, 0, 0);
+  const aEnd = projectEulerPoint(c.axisOvershoot, 0, 0);
+  aStart.x -= cx; aStart.y -= cy;
+  aEnd.x -= cx; aEnd.y -= cy;
+
+  const segs = [];
+  for (let i = 0; i < samples; i++) {
+    const a = pts[i];
+    const b = pts[i + 1];
+    segs.push({
+      ax: a.x, ay: a.y, bx: b.x, by: b.y,
+      za: a.z, zb: b.z,
+      lza: a.localZ, lzb: b.localZ,
+      fa: a.f, fb: b.f,
+      minX: Math.min(a.x, b.x), maxX: Math.max(a.x, b.x),
+      minY: Math.min(a.y, b.y), maxY: Math.max(a.y, b.y),
+    });
+  }
+
+  const pad = size * 0.05;
   const half = size * 0.5 - pad;
-  const radius = size * 0.22;
+  const radius = size * 0.225;
+  const aa = Math.max(1.2 / half, 0.008);
+  const boost = size <= 20 ? 1.45 : size <= 32 ? 1.22 : 1.0;
+
+  const strokeW = c.strokeWidth * boost;
+  const gapW = strokeW + c.gapWidth * boost;
+  const axisW = c.axisWidth * boost;
+  const queryPad = gapW + aa * 2;
+
+  const shadeColor = (localZ, globalZ) => {
+    const zNorm = clamp((globalZ - zMin) / Math.max(1e-6, zMax - zMin), 0, 1);
+    const localNorm = smoothstep(-0.95, 0.75, localZ);
+    const t = clamp(localNorm * 0.78 + zNorm * 0.22, 0, 1);
+    return [
+      c.toneBack[0] + (c.toneFront[0] - c.toneBack[0]) * t,
+      c.toneBack[1] + (c.toneFront[1] - c.toneBack[1]) * t,
+      c.toneBack[2] + (c.toneFront[2] - c.toneBack[2]) * t,
+    ];
+  };
 
   for (let y = 0; y < size; y++) {
     for (let x = 0; x < size; x++) {
-      let rAcc = 0, gAcc = 0, bAcc = 0, aAcc = 0;
-      for (let sy = 0; sy < sub; sy++) {
-        for (let sx = 0; sx < sub; sx++) {
-          const px = x + (sx + 0.5) / sub;
-          const py = y + (sy + 0.5) / sub;
-          const d = roundedRectSdf(px, py, size * 0.5, size * 0.5, half, half, radius);
-          if (d <= 0) {
-            const t = Math.max(0, Math.min(1, (px + py) / (size * 2)));
-            // Smooth #2563EB -> #1D4ED8 gradient
-            let r = 37 + (29 - 37) * t;
-            let g = 99 + (78 - 99) * t;
-            let b = 235 + (216 - 235) * t;
+      const px = x + 0.5;
+      const py = y + 0.5;
+      const dRect = roundedRectSdf(px, py, size * 0.5, size * 0.5, half, half, radius);
+      const covRect = clamp(0.5 - dRect, 0, 1);
+      if (covRect <= 0) continue;
 
-            const nx = (px - size * 0.5) / half;
-            const ny = (py - size * 0.5) / half;
-            if (isInsidePiGlyph(nx, ny)) {
-              r = 255; g = 255; b = 255;
-            }
-            rAcc += r; gAcc += g; bAcc += b; aAcc += 255;
+      const nx = (px - size * 0.5) / half;
+      const ny = (py - size * 0.5) / half;
+      const vt = clamp((ny + 1) * 0.5, 0, 1);
+
+      const bgR = c.bgTop[0] + (c.bgBot[0] - c.bgTop[0]) * vt;
+      const bgG = c.bgTop[1] + (c.bgBot[1] - c.bgTop[1]) * vt;
+      const bgB = c.bgTop[2] + (c.bgBot[2] - c.bgTop[2]) * vt;
+      let r = bgR, g = bgG, b = bgB;
+
+      const borderPx = Math.max(1.0, size * 0.011);
+      if (dRect > -borderPx - 0.8 && dRect <= 0) {
+        const bCov = smoothstep(-borderPx - 0.8, -borderPx * 0.3, dRect);
+        const ba = c.borderAlpha * bCov;
+        r = r * (1 - ba) + c.border[0] * ba;
+        g = g * (1 - ba) + c.border[1] * ba;
+        b = b * (1 - ba) + c.border[2] * ba;
+      }
+
+      const hits = [];
+      for (let i = 0; i < segs.length; i++) {
+        const s = segs[i];
+        if (nx < s.minX - queryPad || nx > s.maxX + queryPad || ny < s.minY - queryPad || ny > s.maxY + queryPad) {
+          continue;
+        }
+        const { dist, t } = distToSegT(nx, ny, s.ax, s.ay, s.bx, s.by);
+        if (dist > gapW + aa) continue;
+        const f = s.fa + (s.fb - s.fa) * t;
+        const z = s.za + (s.zb - s.za) * t;
+        const lz = s.lza + (s.lzb - s.lza) * t;
+
+        let merged = false;
+        for (let h = 0; h < hits.length; h++) {
+          if (Math.abs(hits[h].f - f) < 0.14) {
+            if (dist < hits[h].dist) hits[h] = { dist, z, lz, f, kind: "helix" };
+            merged = true;
+            break;
+          }
+        }
+        if (!merged) hits.push({ dist, z, lz, f, kind: "helix" });
+      }
+
+      const { dist: dAxis, t: tAxis } = distToSegT(nx, ny, aStart.x, aStart.y, aEnd.x, aEnd.y);
+      if (dAxis < axisW + aa) {
+        const zAxis = aStart.z + (aEnd.z - aStart.z) * tAxis;
+        hits.push({ dist: dAxis, z: zAxis, lz: 0, f: tAxis, kind: "axis" });
+      }
+
+      if (hits.length > 1) hits.sort((a, b) => a.z - b.z);
+
+      const blend = (sr, sg, sb, sa) => {
+        if (sa <= 0.001) return;
+        const a = clamp(sa, 0, 1);
+        r = r * (1 - a) + sr * a;
+        g = g * (1 - a) + sg * a;
+        b = b * (1 - a) + sb * a;
+      };
+
+      for (let h = 0; h < hits.length; h++) {
+        const hit = hits[h];
+        if (hit.kind === "axis") {
+          const cov = 1 - smoothstep(axisW - aa, axisW + aa, hit.dist);
+          const fade = smoothstep(0.0, 0.14, hit.f) * smoothstep(1.0, 0.86, hit.f);
+          blend(c.axis[0], c.axis[1], c.axis[2], cov * c.axisAlpha * fade);
+        } else {
+          if (h > 0 && hit.dist < gapW + aa) {
+            const gcov = 1 - smoothstep(gapW - aa, gapW + aa, hit.dist);
+            blend(bgR, bgG, bgB, gcov * 0.96);
+          }
+          const w = strokeW * (0.86 + 0.14 * clamp((hit.lz + 1) * 0.5, 0, 1));
+          if (hit.dist < w + aa) {
+            const cov = 1 - smoothstep(w - aa, w + aa, hit.dist);
+            const [cr, cg, cb] = shadeColor(hit.lz, hit.z);
+            blend(cr, cg, cb, cov);
           }
         }
       }
-      const n = sub * sub;
+
       const idx = (y * size + x) * 4;
-      if (aAcc > 0) {
-        const samplesHit = aAcc / 255;
-        rgba[idx] = Math.round(rAcc / samplesHit);
-        rgba[idx + 1] = Math.round(gAcc / samplesHit);
-        rgba[idx + 2] = Math.round(bAcc / samplesHit);
-        rgba[idx + 3] = Math.round(aAcc / n);
-      }
+      rgba[idx] = clamp(Math.round(r), 0, 255);
+      rgba[idx + 1] = clamp(Math.round(g), 0, 255);
+      rgba[idx + 2] = clamp(Math.round(b), 0, 255);
+      rgba[idx + 3] = clamp(Math.round(covRect * 255), 0, 255);
     }
   }
   return encodeRgbaPng(size, size, rgba);
@@ -199,7 +354,7 @@ function renderPiIconPng(size) {
 
 function buildMultiSizeIco(outPath) {
   const sizes = [256, 64, 48, 32, 16];
-  const pngs = sizes.map((sz) => ({ size: sz, data: renderPiIconPng(sz) }));
+  const pngs = sizes.map((sz) => ({ size: sz, data: renderEulerIconPng(sz) }));
   const header = Buffer.alloc(6 + pngs.length * 16);
   header.writeUInt16LE(0, 0); // reserved
   header.writeUInt16LE(1, 2); // ICO type
@@ -250,7 +405,7 @@ async function appendStream(srcPath, dstStream) {
 
 function buildFooter(payloadOffset, payloadLength, appVersion, piVersion) {
   const footer = Buffer.alloc(64, 0);
-  footer.write("PISETUP1", 0, "ascii");
+  footer.write("EULERST1", 0, "ascii");
   footer.writeBigInt64LE(BigInt(payloadOffset), 8);
   footer.writeBigInt64LE(BigInt(payloadLength), 16);
   Buffer.from(appVersion, "utf8").copy(footer, 24, 0, Math.min(20, Buffer.byteLength(appVersion, "utf8")));
@@ -267,12 +422,12 @@ async function main() {
   const pkg = JSON.parse(readFileSync(join(REPO_ROOT, "package.json"), "utf8"));
   const appVersion = pkg.version || "0.1.0";
 
-  console.log(`[1/6] Generating crisp multi-size app icon (installer/pi-desktop.ico)...`);
-  const iconPath = join(INSTALLER_SRC, "pi-desktop.ico");
+  console.log(`[1/6] Generating crisp multi-size app icon (installer/euler.ico)...`);
+  const iconPath = join(INSTALLER_SRC, "euler.ico");
   buildMultiSizeIco(iconPath);
 
   if (!SKIP_BUILD) {
-    console.log(`[2/6] Building Pi Desktop main/preload/renderer bundles...`);
+    console.log(`[2/6] Building Euler main/preload/renderer bundles...`);
     execFileSync("cmd.exe", ["/c", "npm run build"], { cwd: REPO_ROOT, stdio: "inherit" });
   } else {
     console.log(`[2/6] Skipping electron-vite build (--skip-build).`);
@@ -301,7 +456,7 @@ async function main() {
   const stagedApp = join(STAGING_DIR, "app");
   mirrorDir(ELECTRON_DIST, stagedApp);
   const electronExe = join(stagedApp, "electron.exe");
-  const brandedExe = join(stagedApp, "Pi Desktop.exe");
+  const brandedExe = join(stagedApp, "Euler.exe");
   if (existsSync(electronExe)) renameSync(electronExe, brandedExe);
 
   // Prune extra Chromium locales (keep zh-CN & en-US to save ~35 MB)
@@ -324,7 +479,7 @@ async function main() {
   writeFileSync(
     join(stagedAppCode, "package.json"),
     `${JSON.stringify({
-      name: pkg.name || "pi-desktop",
+      name: pkg.name || "euler",
       version: appVersion,
       private: true,
       description: pkg.description,
@@ -356,7 +511,7 @@ async function main() {
   const fxDir = "C:\\Windows\\Microsoft.NET\\Framework64\\v4.0.30319";
   const cscExe = join(fxDir, "csc.exe");
   const wpfDir = join(fxDir, "WPF");
-  const stubExe = join(RELEASE_DIR, "Pi-Desktop-Setup-Stub.exe");
+  const stubExe = join(RELEASE_DIR, "Euler-Setup-Stub.exe");
   rmSync(stubExe, { force: true });
 
   const cscArgs = [
@@ -368,7 +523,7 @@ async function main() {
     `/win32icon:${iconPath}`,
     `/win32manifest:${join(INSTALLER_SRC, "app.manifest")}`,
     `/resource:${join(INSTALLER_SRC, "InstallerWindow.xaml")},InstallerWindow.xaml`,
-    `/resource:${iconPath},pi-desktop.ico`,
+    `/resource:${iconPath},euler.ico`,
     `/r:${join(wpfDir, "PresentationFramework.dll")}`,
     `/r:${join(wpfDir, "PresentationCore.dll")}`,
     `/r:${join(wpfDir, "WindowsBase.dll")}`,
@@ -383,8 +538,8 @@ async function main() {
   const stubSize = statSync(stubExe).size;
   console.log(`      Stub compiled (${(stubSize / 1024).toFixed(1)} KB)`);
 
-  console.log(`[6/6] Assembling single-file Pi-Desktop-Setup.exe...`);
-  const finalExe = join(RELEASE_DIR, "Pi-Desktop-Setup.exe");
+  console.log(`[6/6] Assembling single-file Euler-Setup.exe...`);
+  const finalExe = join(RELEASE_DIR, "Euler-Setup.exe");
   rmSync(finalExe, { force: true });
 
   const footer = buildFooter(stubSize, payloadSize, appVersion, PI_VERSION);
@@ -407,7 +562,7 @@ async function main() {
   writeFileSync(
     join(RELEASE_DIR, "release-manifest.json"),
     `${JSON.stringify({
-      artifact: "Pi-Desktop-Setup.exe",
+      artifact: "Euler-Setup.exe",
       appVersion,
       piVersion: PI_VERSION,
       sizeBytes: finalSize,

@@ -226,11 +226,15 @@ export function collectAlreadyImportedFingerprints(agentDir: string): Set<string
     try {
       // Import marker is written in the first 6 lines of any migrated Pi session
       const head = readFileSync(file, "utf8").slice(0, 4096);
-      if (!head.includes("pi-desktop-import")) continue;
+      if (!head.includes("euler-import") && !head.includes("pi-desktop-import")) continue;
       for (const line of head.split(/\r?\n/).slice(0, 8)) {
-        if (!line.includes("pi-desktop-import")) continue;
+        if (!line.includes("euler-import") && !line.includes("pi-desktop-import")) continue;
         const parsed = JSON.parse(line) as { customType?: string; data?: { source?: string; sourceId?: string } };
-        if (parsed.customType === "pi-desktop-import" && parsed.data?.source && parsed.data?.sourceId) {
+        if (
+          (parsed.customType === "euler-import" || parsed.customType === "pi-desktop-import") &&
+          parsed.data?.source &&
+          parsed.data?.sourceId
+        ) {
           imported.add(`${parsed.data.source}:${parsed.data.sourceId}`);
         }
       }

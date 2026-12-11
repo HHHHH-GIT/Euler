@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
-import type { CustomRelayModelDto, CustomRelayProviderDto, McpServerConfigDto, PiDesktopApi, SettingsSnapshot, StreamingBehavior, WorkspaceEntry } from "@shared/ipc";
+import type { CustomRelayModelDto, CustomRelayProviderDto, McpServerConfigDto, EulerApi, SettingsSnapshot, StreamingBehavior, WorkspaceEntry } from "@shared/ipc";
 import type { AgentSession, PiSdk } from "./pi-loader";
 import { evaluateMutationPath } from "./permissions";
 import { worktreesDirectory } from "./workspace-fs";
@@ -10,7 +10,7 @@ export const defaultWorkspace = process.cwd();
 export const defaultContextWindow = 524_288;
 export const thinkingLevels = ["off", "minimal", "low", "medium", "high", "xhigh", "max"] as const;
 
-type SettingsPatch = Parameters<PiDesktopApi["updateSettings"]>[0];
+type SettingsPatch = Parameters<EulerApi["updateSettings"]>[0];
 type JsonObject = Record<string, unknown>;
 interface Preferences {
   activeWorkspace: string;

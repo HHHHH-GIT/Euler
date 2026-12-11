@@ -83,7 +83,7 @@ export function ImageLightboxModal({
             <>
               <button
                 type="button"
-                onClick={() => void window.piDesktop.revealInExplorer(image.path!)}
+                onClick={() => void window.euler.revealInExplorer(image.path!)}
                 title="在资源管理器中打开"
                 className="rounded-lg p-2 text-white/80 hover:bg-white/15 hover:text-white"
               >
@@ -91,7 +91,7 @@ export function ImageLightboxModal({
               </button>
               <button
                 type="button"
-                onClick={() => void window.piDesktop.openPathWithDefaultApp(image.path!)}
+                onClick={() => void window.euler.openPathWithDefaultApp(image.path!)}
                 title="使用默认应用打开"
                 className="rounded-lg p-2 text-white/80 hover:bg-white/15 hover:text-white"
               >

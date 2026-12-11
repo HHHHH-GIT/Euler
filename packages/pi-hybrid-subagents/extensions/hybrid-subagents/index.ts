@@ -114,9 +114,10 @@ function directoryCheck(label: string, candidate: string): { ok: boolean; text: 
 }
 
 export default function (pi: ExtensionAPI) {
-	// Redirect child process temp files into PI_SUBAGENTS_TEMP_DIR / PI_DESKTOP_HOME when configured.
+	// Redirect child process temp files into PI_SUBAGENTS_TEMP_DIR / EULER_HOME when configured.
+	const eulerHome = process.env.EULER_HOME?.trim() || process.env.PI_DESKTOP_HOME?.trim();
 	const configuredTmp = process.env.PI_SUBAGENTS_TEMP_DIR?.trim()
-		|| (process.env.PI_DESKTOP_HOME?.trim() ? path.join(process.env.PI_DESKTOP_HOME.trim(), "data", "tmp") : "");
+		|| (eulerHome ? path.join(eulerHome, "data", "tmp") : "");
 	if (configuredTmp) {
 		try {
 			fs.mkdirSync(configuredTmp, { recursive: true });

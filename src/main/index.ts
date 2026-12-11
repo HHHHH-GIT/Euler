@@ -3,7 +3,7 @@ import { existsSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { app, BrowserWindow, clipboard, dialog, ipcMain, shell } from "electron";
-import type { AttachmentItem, HostPushEvent, PiDesktopApi } from "@shared/ipc";
+import type { AttachmentItem, HostPushEvent, EulerApi } from "@shared/ipc";
 import { loadPi, type ExtensionUIContext, type ExtensionUIDialogOptions } from "./pi-loader";
 import { PiHost } from "./pi-host";
 import { applyRuntimePathsToProcess, resolveRuntimePaths } from "./runtime-paths";
@@ -29,7 +29,7 @@ const moduleDirectory = dirname(fileURLToPath(import.meta.url));
 const rendererFile = join(moduleDirectory, "../renderer/index.html");
 const devUrl = process.env.ELECTRON_RENDERER_URL;
 const rendererUrl = new URL(devUrl || pathToFileURL(rendererFile).href);
-const channelPrefix = "pi-desktop:";
+const channelPrefix = "euler:";
 let window: BrowserWindow | undefined;
 let host: PiHost | undefined;
 let activeStore: SettingsStore | undefined;
@@ -162,7 +162,7 @@ function extensionDialog(title: string, input: DialogInput, options?: ExtensionU
   const owner = window;
   const modal = new BrowserWindow({
     parent: owner, modal: !!owner, show: false, width: 500, height: "multiline" in input && input.multiline ? 390 : 240,
-    title: "Pi Desktop", autoHideMenuBar: true, minimizable: false, maximizable: false,
+    title: "Euler", autoHideMenuBar: true, minimizable: false, maximizable: false,
     webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true },
   });
   const label = escapeHtml(title);
@@ -216,7 +216,7 @@ function extensionDialog(title: string, input: DialogInput, options?: ExtensionU
 function createPlainTheme(): ExtensionUIContext["theme"] {
   const identity = (text: string) => text;
   return {
-    name: "pi-desktop",
+    name: "euler",
     appearance: "light",
     colors: {} as ExtensionUIContext["theme"]["colors"],
     style: (text: string) => text,
@@ -255,7 +255,7 @@ function createExtensionUi(notify: ExtensionUIContext["notify"]): ExtensionUICon
     addAutocompleteProvider: noop, setEditorComponent: noop, getEditorComponent: () => undefined,
     get theme() { return plainTheme; },
     getAllThemes: () => [], getTheme: () => undefined,
-    setTheme: () => ({ success: false, error: "Use Pi Desktop settings to change the theme." }),
+    setTheme: () => ({ success: false, error: "Use Euler settings to change the theme." }),
     getToolsExpanded: () => false, setToolsExpanded: noop,
   };
 }
@@ -273,7 +273,7 @@ async function fileAction<T extends object>(run: () => Promise<T>): Promise<({ o
 }
 
 function registerIpc(pi: PiHost): void {
-  const methods: Omit<PiDesktopApi, "onHostEvent"> = {
+  const methods: Omit<EulerApi, "onHostEvent"> = {
     bootstrap: () => pi.bootstrap(),
     addWorkspace: () => pi.addWorkspace(),
     selectWorkspace: (path) => pi.selectWorkspace(path),
@@ -382,7 +382,7 @@ function registerIpc(pi: PiHost): void {
       const contents = window?.webContents;
       if (!contents || event.sender !== contents || !event.senderFrame
         || event.senderFrame !== contents.mainFrame || !isRenderer(event.senderFrame.url)) {
-        throw new Error("Untrusted Pi Desktop IPC sender.");
+        throw new Error("Untrusted Euler IPC sender.");
       }
       return (handler as (...values: unknown[]) => unknown)(...args);
     });
@@ -393,12 +393,12 @@ async function createWindow(): Promise<void> {
   const isDark = activeStore?.theme === "dark";
   const iconCandidates = [
     join(process.resourcesPath, "icon.ico"),
-    join(moduleDirectory, "../../installer/pi-desktop.ico"),
+    join(moduleDirectory, "../../installer/euler.ico"),
   ];
   const windowIcon = iconCandidates.find((p) => existsSync(p));
   const next = new BrowserWindow({
     width: 1480, height: 920, minWidth: 1024, minHeight: 680,
-    title: "Pi Desktop", autoHideMenuBar: true,
+    title: "Euler", autoHideMenuBar: true,
     ...(windowIcon ? { icon: windowIcon } : {}),
     titleBarStyle: "hidden",
     backgroundColor: isDark ? "#111214" : "#ffffff",
@@ -444,6 +444,6 @@ void app.whenReady().then(async () => {
   registerIpc(host);
   await createWindow();
 }).catch((error: unknown) => {
-  dialog.showErrorBox("Pi Desktop", error instanceof Error ? error.message : String(error));
+  dialog.showErrorBox("Euler", error instanceof Error ? error.message : String(error));
   app.quit();
 });

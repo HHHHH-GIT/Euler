@@ -918,7 +918,7 @@ export async function runChunkedRollingCompaction(
 }
 
 /**
- * Pi Desktop extension that intercepts `session_before_compact` for BOTH manual
+ * Euler extension that intercepts `session_before_compact` for BOTH manual
  * `/compact` and automatic overflow/threshold compaction, ensuring arbitrarily
  * long sessions (including multi-million-token imported histories) always compact
  * cleanly via chunked rolling summarization.

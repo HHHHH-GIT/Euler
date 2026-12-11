@@ -15,15 +15,15 @@ test("parseStageOneJson repairs unescaped Windows paths, raw newlines, trailing 
   const brokenWindowsJson = `\`\`\`json
 {
   "rollout_summary": "## 任务记录
-- 修改了 G:\\造梦西游\\src\\app_state.gd 和 F:\\PiDesktop\\data\\pi
+- 修改了 G:\\Workspace\\src\\app_state.gd 和 F:\\Euler\\data\\pi
 - 验证通过",
-  "rollout_slug": "zaomeng-fix",
+  "rollout_slug": "workspace-fix",
 }
 \`\`\``;
   const parsed = parseStageOneJson(brokenWindowsJson);
-  assert.ok(parsed.rolloutSummary.includes("G:\\造梦西游\\src\\app_state.gd"));
-  assert.ok(parsed.rolloutSummary.includes("F:\\PiDesktop\\data\\pi"));
-  assert.equal(parsed.rolloutSlug, "zaomeng-fix");
+  assert.ok(parsed.rolloutSummary.includes("G:\\Workspace\\src\\app_state.gd"));
+  assert.ok(parsed.rolloutSummary.includes("F:\\Euler\\data\\pi"));
+  assert.equal(parsed.rolloutSlug, "workspace-fix");
 
   const camel = parseStageOneJson('{"rolloutSummary":"测试摘要","rolloutSlug":"camel-case"}');
   assert.equal(camel.rolloutSummary, "测试摘要");
@@ -31,12 +31,12 @@ test("parseStageOneJson repairs unescaped Windows paths, raw newlines, trailing 
 });
 
 test("parseStageOneJson recovers truncated JSON and plain structured Markdown fallback", () => {
-  const truncated = '{"rollout_summary": "## 核心进展\\n- 已完成 F:\\PiDesktop 打包与测试';
+  const truncated = '{"rollout_summary": "## 核心进展\\n- 已完成 F:\\Euler 打包与测试';
   const recovered = parseStageOneJson(truncated);
   assert.ok(recovered.rolloutSummary.includes("核心进展"));
   assert.ok(recovered.rolloutSlug.length > 0);
 
-  const rawMarkdown = "## 造梦西游反编译排查\n- 修复 SpiderMonkey 解码脚本 tools/decode_jsc.py\n- 全部 812 条校验通过";
+  const rawMarkdown = "## 脚本反编译排查\n- 修复解码脚本 tools/decode_jsc.py\n- 全部 812 条校验通过";
   const mdParsed = parseStageOneJson(rawMarkdown);
   assert.ok(mdParsed.rolloutSummary.includes("decode_jsc.py"));
   assert.ok(mdParsed.rolloutSlug.length > 0);
@@ -48,10 +48,10 @@ test("normalizePhase2Summary unwraps prose + fences and prepends v1 when omitted
     "",
     "```markdown",
     "## User Profile",
-    "- 使用简体中文交流，主力开发目录为 F:\\Projects\\pi-desktop。",
+    "- 使用简体中文交流，主力开发目录为 F:\\Projects\\euler。",
     "",
     "## What's in Memory",
-    "### F:\\Projects\\pi-desktop",
+    "### F:\\Projects\\euler",
     "```",
   ].join("\n");
 

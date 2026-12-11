@@ -31,6 +31,7 @@ import type {
   UserQuestionSubmission,
 } from "@shared/ipc";
 import { Sidebar, type SettingsTabId } from "./components/Sidebar";
+import { EulerIdentityFormula, EulerLogo } from "./components/EulerLogo";
 import { Composer } from "./components/Composer";
 import { PermissionApprovalCard } from "./components/MessageBlocks";
 import { TurnNavigatorRail, type TurnNavItem } from "./components/TurnNavigatorRail";
@@ -349,7 +350,7 @@ export function App() {
     let cancelled = false;
     setRevertPreview(null);
     setRevertPreviewLoading(true);
-    void window.piDesktop
+    void window.euler
       .previewRevertToTurn(revertTarget.entryId)
       .then((p) => {
         if (!cancelled) setRevertPreview(p);
@@ -417,7 +418,7 @@ export function App() {
   }, []);
 
   const handleRevealSessionFile = useCallback((filePath: string) => {
-    void window.piDesktop.revealInExplorer(filePath);
+    void window.euler.revealInExplorer(filePath);
   }, []);
 
   const handleRequestRevert = useCallback((target: { entryId: string; preview: string }) => {
@@ -452,10 +453,10 @@ export function App() {
   // Initial bootstrap + IPC push stream
   useEffect(() => {
     let mounted = true;
-    void window.piDesktop.windowIsMaximized().then((max) => {
+    void window.euler.windowIsMaximized().then((max) => {
       if (mounted) setIsMaximized(max);
     });
-    window.piDesktop
+    window.euler
       .bootstrap()
       .then((boot) => {
         if (mounted) {
@@ -472,7 +473,7 @@ export function App() {
         if (mounted) setBootError(err instanceof Error ? err.message : String(err));
       });
 
-    const unsub = window.piDesktop.onHostEvent((ev: HostPushEvent) => {
+    const unsub = window.euler.onHostEvent((ev: HostPushEvent) => {
       if (!mounted) return;
       switch (ev.type) {
         case "session_state":
@@ -778,13 +779,13 @@ export function App() {
   const handleOpenFileLink = useCallback(
     async (href: string, baseCwd?: string) => {
       try {
-        const res = await window.piDesktop.resolveFileLink(href, baseCwd ?? state?.activeWorkspace);
+        const res = await window.euler.resolveFileLink(href, baseCwd ?? state?.activeWorkspace);
         if (!res.ok || !res.path) {
           showToast("warning", res.error || `无法定位文件：${href}`);
           return;
         }
         if (res.isDirectory) {
-          await window.piDesktop.revealInExplorer(res.path);
+          await window.euler.revealInExplorer(res.path);
           showToast("info", `已在资源管理器中打开目录：${res.path}`);
           return;
         }
@@ -818,7 +819,7 @@ export function App() {
 
   const handleStopSubagent = useCallback(
     async (agentId: string, cleanupWorktree = false) => {
-      const res = await window.piDesktop.stopSubagent(agentId, cleanupWorktree);
+      const res = await window.euler.stopSubagent(agentId, cleanupWorktree);
       if (!res.ok) showToast("error", res.error || "停止子代理失败。");
       else if (res.notes?.length) showToast("info", res.notes.join("\n"));
     },
@@ -839,7 +840,7 @@ export function App() {
       delivery: "steer" | "followUp",
       attached?: AttachmentItem[],
     ) => {
-      const res = await window.piDesktop.sendToSubagent(agentId, message, delivery, attached);
+      const res = await window.euler.sendToSubagent(agentId, message, delivery, attached);
       if (!res.ok) showToast("error", res.error || "向子代理发送消息失败。");
     },
     [showToast],
@@ -849,7 +850,7 @@ export function App() {
     if (!revertTarget) return;
     setReverting(true);
     try {
-      const res = await window.piDesktop.revertToTurn(revertTarget.entryId);
+      const res = await window.euler.revertToTurn(revertTarget.entryId);
       setRevertTarget(null);
       if (!res.ok) {
         showToast("error", res.error || "撤回对话失败。");
@@ -884,7 +885,7 @@ export function App() {
     if (!deleteTarget) return;
     setDeleting(true);
     try {
-      const boot = await window.piDesktop.deleteSession(deleteTarget.filePath);
+      const boot = await window.euler.deleteSession(deleteTarget.filePath);
       setDeleteTarget(null);
       hydrateBootstrap(boot);
       showToast("info", "会话已删除。");
@@ -902,7 +903,7 @@ export function App() {
     const isPlanWithTask = /^\/plan\s+\S/i.test(text);
     if (text.startsWith("/") && !text.startsWith("/skill:") && !isPlanWithTask && attachments.length === 0) {
       setPromptText("");
-      const res = await window.piDesktop.runSlashCommand(text);
+      const res = await window.euler.runSlashCommand(text);
       if (!res.ok && res.error) {
         showToast("error", res.error);
       } else if (res.output) {
@@ -967,7 +968,7 @@ export function App() {
     };
 
     try {
-      const res = await window.piDesktop.sendPrompt({
+      const res = await window.euler.sendPrompt({
         text,
         attachments: toSendAttachments,
         streamingBehavior,
@@ -992,19 +993,19 @@ export function App() {
 
   const handleResolveApproval = async (requestId: string, decision: PermissionDecision) => {
     setPendingApprovals((prev) => prev.filter((r) => r.requestId !== requestId));
-    await window.piDesktop.resolveApproval(requestId, decision);
+    await window.euler.resolveApproval(requestId, decision);
   };
 
   const handleResolveQuestion = async (requestId: string, submission: UserQuestionSubmission) => {
     setPendingQuestions((prev) => prev.filter((q) => q.requestId !== requestId));
-    await window.piDesktop.resolveQuestion(requestId, submission);
+    await window.euler.resolveQuestion(requestId, submission);
   };
 
   const handleExecutePlan = async (planId: string) => {
     if (executingPlan) return;
     setExecutingPlan(true);
     try {
-      const res = await window.piDesktop.executePlan(planId);
+      const res = await window.euler.executePlan(planId);
       if (!res.ok) {
         showToast("error", res.error || "启动计划执行失败。");
       } else {
@@ -1020,7 +1021,7 @@ export function App() {
   };
 
   const handleDismissPlan = async (planId: string, exitPlanMode: boolean) => {
-    await window.piDesktop.dismissPlan(planId, exitPlanMode);
+    await window.euler.dismissPlan(planId, exitPlanMode);
     setPendingPlan(null);
     if (exitPlanMode) {
       showToast("info", "已退出 Plan 规划模式并恢复原权限设置。");
@@ -1030,11 +1031,11 @@ export function App() {
   const windowControls = (
     <WindowControls
       isMaximized={isMaximized}
-      onMinimize={() => void window.piDesktop.windowMinimize()}
+      onMinimize={() => void window.euler.windowMinimize()}
       onToggleMaximize={() =>
-        void window.piDesktop.windowToggleMaximize().then((max) => setIsMaximized(max))
+        void window.euler.windowToggleMaximize().then((max) => setIsMaximized(max))
       }
-      onClose={() => void window.piDesktop.windowClose()}
+      onClose={() => void window.euler.windowClose()}
     />
   );
 
@@ -1073,14 +1074,17 @@ export function App() {
     return (
       <div className="flex h-full w-full flex-col bg-[var(--bg-canvas)]">
         <div className="pi-drag-region flex h-[44px] shrink-0 items-center justify-between border-b border-[var(--border-subtle)] pl-4 pr-0">
-          <span className="text-[14px] font-semibold text-[var(--text-primary)]">Pi Desktop</span>
+          <div className="flex items-center gap-2">
+            <EulerLogo size={20} />
+            <span className="text-[14px] font-semibold text-[var(--text-primary)]">Euler</span>
+          </div>
           {windowControls}
         </div>
         <div className="flex flex-1 items-center justify-center p-8">
           <div className="max-w-md rounded-[12px] border border-[var(--border-default)] bg-[var(--bg-surface)] p-6">
             <div className="flex items-center gap-2 text-[var(--status-err)] font-semibold mb-2">
               <AlertCircle className="h-5 w-5" />
-              Pi Desktop 初始化失败
+              Euler 初始化失败
             </div>
             <p className="m-0 text-[13px] text-[var(--text-secondary)] font-mono-code whitespace-pre-wrap">
               {bootError}
@@ -1095,11 +1099,14 @@ export function App() {
     return (
       <div className="flex h-full w-full flex-col bg-[var(--bg-canvas)]">
         <div className="pi-drag-region flex h-[44px] shrink-0 items-center justify-between border-b border-[var(--border-subtle)] pl-4 pr-0">
-          <span className="text-[14px] font-semibold text-[var(--text-primary)]">Pi Desktop</span>
+          <div className="flex items-center gap-2">
+            <EulerLogo size={20} />
+            <span className="text-[14px] font-semibold text-[var(--text-primary)]">Euler</span>
+          </div>
           {windowControls}
         </div>
         <div className="flex flex-1 items-center justify-center text-[13px] text-[var(--text-muted)]">
-          正在启动 Pi 运行时…
+          正在启动 Euler 运行时…
         </div>
       </div>
     );
@@ -1115,21 +1122,21 @@ export function App() {
         activeModel={state.activeModel}
         defaultContextWindow={state.contextWindow.contextWindow || 524288}
         onRefreshBootstrap={async () => {
-          const boot = await window.piDesktop.bootstrap();
+          const boot = await window.euler.bootstrap();
           hydrateBootstrap(boot);
         }}
         onSelectDefaultModel={async (provider, id) => {
-          const res = await window.piDesktop.setModel(provider, id);
+          const res = await window.euler.setModel(provider, id);
           setState((prev) =>
             prev
               ? { ...prev, activeModel: res.activeModel, contextWindow: res.contextWindow }
               : prev,
           );
-          await window.piDesktop.updateSettings({ defaultProvider: provider, defaultModel: id });
+          await window.euler.updateSettings({ defaultProvider: provider, defaultModel: id });
         }}
         onFinish={async () => {
-          await window.piDesktop.completeOnboarding();
-          const boot = await window.piDesktop.bootstrap();
+          await window.euler.completeOnboarding();
+          const boot = await window.euler.bootstrap();
           hydrateBootstrap(boot);
           setOnboardingStep(null);
           setActiveView("chat");
@@ -1162,9 +1169,9 @@ export function App() {
               activeView={activeView}
               theme={state.theme}
               onAddWorkspace={async () => {
-                const res = await window.piDesktop.addWorkspace();
+                const res = await window.euler.addWorkspace();
                 if (res) {
-                  const boot = await window.piDesktop.selectWorkspace(res.activeWorkspace);
+                  const boot = await window.euler.selectWorkspace(res.activeWorkspace);
                   hydrateBootstrap(boot);
                   setActiveView("chat");
                 }
@@ -1173,7 +1180,7 @@ export function App() {
                 setActiveView("chat");
                 const reqId = ++switchReqIdRef.current;
                 try {
-                  const boot = await window.piDesktop.selectWorkspace(ws);
+                  const boot = await window.euler.selectWorkspace(ws);
                   if (reqId === switchReqIdRef.current) {
                     hydrateBootstrap(boot);
                   }
@@ -1184,7 +1191,7 @@ export function App() {
                 }
               }}
               onRemoveWorkspace={async (ws) => {
-                const next = await window.piDesktop.removeWorkspace(ws);
+                const next = await window.euler.removeWorkspace(ws);
                 setState((prev) => (prev ? { ...prev, workspaces: next } : prev));
               }}
               onNewSession={async (ws) => {
@@ -1192,7 +1199,7 @@ export function App() {
                 setSwitchingSessionFile(null);
                 const reqId = ++switchReqIdRef.current;
                 try {
-                  const boot = await window.piDesktop.newSession(ws);
+                  const boot = await window.euler.newSession(ws);
                   if (reqId === switchReqIdRef.current) {
                     hydrateBootstrap(boot);
                   }
@@ -1208,7 +1215,7 @@ export function App() {
                 setSwitchingSessionFile(file);
                 const reqId = ++switchReqIdRef.current;
                 try {
-                  const boot = await window.piDesktop.switchSession(file);
+                  const boot = await window.euler.switchSession(file);
                   if (reqId === switchReqIdRef.current) {
                     hydrateBootstrap(boot);
                   }
@@ -1220,21 +1227,21 @@ export function App() {
                 }
               }}
               onRenameSession={async (file, name) => {
-                const next = await window.piDesktop.renameSession(file, name);
+                const next = await window.euler.renameSession(file, name);
                 setState((prev) => (prev ? { ...prev, sessions: next } : prev));
               }}
               onRequestDeleteSession={(session) => setDeleteTarget(session)}
               onTogglePinSession={async (sessionId) => {
-                const next = await window.piDesktop.togglePinSession(sessionId);
+                const next = await window.euler.togglePinSession(sessionId);
                 setState((prev) => (prev ? { ...prev, sessions: next } : prev));
               }}
               onReorderSessions={async (workspacePath, orderedIds) => {
-                const next = await window.piDesktop.reorderSessions(workspacePath, orderedIds);
+                const next = await window.euler.reorderSessions(workspacePath, orderedIds);
                 setState((prev) => (prev ? { ...prev, sessions: next } : prev));
               }}
               onForkSession={async (file) => {
                 try {
-                  const boot = await window.piDesktop.forkSessionFile(file);
+                  const boot = await window.euler.forkSessionFile(file);
                   hydrateBootstrap(boot);
                   setActiveView("chat");
                   showToast("info", "已创建分支副本会话。");
@@ -1244,7 +1251,7 @@ export function App() {
               }}
               onMoveSessionToWorkspace={async (file, targetWorkspacePath, insertBeforeSessionId) => {
                 try {
-                  const boot = await window.piDesktop.moveSessionToWorkspace(
+                  const boot = await window.euler.moveSessionToWorkspace(
                     file,
                     targetWorkspacePath,
                     insertBeforeSessionId,
@@ -1263,7 +1270,7 @@ export function App() {
                 const nextTheme: ThemeMode = state.theme === "light" ? "dark" : "light";
                 document.documentElement.dataset.theme = nextTheme;
                 setState((prev) => (prev ? { ...prev, theme: nextTheme } : prev));
-                await window.piDesktop.updateSettings({ theme: nextTheme });
+                await window.euler.updateSettings({ theme: nextTheme });
               }}
             />
           </div>
@@ -1292,21 +1299,21 @@ export function App() {
             }}
             onPermissionModeChange={(mode) => {
               setState((prev) => (prev ? { ...prev, permissionMode: mode } : prev));
-              void window.piDesktop.setPermissionMode(mode);
+              void window.euler.setPermissionMode(mode);
             }}
             onStreamingBehaviorChange={(behavior) => {
               setState((prev) => (prev ? { ...prev, defaultStreamingBehavior: behavior } : prev));
             }}
             onRefreshBootstrap={async () => {
-              const boot = await window.piDesktop.bootstrap();
+              const boot = await window.euler.bootstrap();
               hydrateBootstrap(boot);
             }}
             onReloadComplete={async () => {
-              const boot = await window.piDesktop.reloadPiResources();
+              const boot = await window.euler.reloadPiResources();
               hydrateBootstrap(boot);
             }}
             onRunDoctor={async () => {
-              const res = await window.piDesktop.runSlashCommand("/agent-doctor");
+              const res = await window.euler.runSlashCommand("/agent-doctor");
               return res.output || res.error || "环境检查已完成。";
             }}
             onOpenOnboarding={(step = 1) => setOnboardingStep(step)}
@@ -1406,9 +1413,11 @@ export function App() {
               >
                 {state.messages.length === 0 && pendingQuestions.length === 0 && !pendingPlan ? (
                   <div className="flex flex-1 flex-col items-center justify-center px-6 text-center select-none">
+                    <EulerLogo size={42} className="mb-4 shadow-[0_8px_22px_rgba(15,23,42,0.12)]" />
                     <h1 className="m-0 text-[26px] font-semibold tracking-tight text-[var(--text-primary)]">
                       我们要在 {projectName} 中做什么？
                     </h1>
+                    <EulerIdentityFormula piVersion={state.piVersion} className="mt-3 opacity-75 hover:opacity-100 transition-opacity duration-150" />
                   </div>
                 ) : (
                   <VirtualizedChatStream
@@ -1506,14 +1515,14 @@ export function App() {
               onChange={setPromptText}
               attachments={attachments}
               onPickAttachments={async () => {
-                const picked = await window.piDesktop.pickAttachments();
+                const picked = await window.euler.pickAttachments();
                 if (picked.length > 0) {
                   setAttachments((prev) => [...prev, ...picked]);
                 }
               }}
               onAttachPaths={async (paths) => {
                 try {
-                  const picked = await window.piDesktop.attachPaths(paths);
+                  const picked = await window.euler.attachPaths(paths);
                   if (picked.length > 0) {
                     setAttachments((prev) => [...prev, ...picked]);
                   }
@@ -1530,21 +1539,21 @@ export function App() {
                 setAttachments((prev) => prev.filter((a) => a.id !== id))
               }
               onSend={handleSend}
-              onAbort={() => window.piDesktop.abortTurn()}
+              onAbort={() => window.euler.abortTurn()}
               onTriggerQuickCommand={async (cmd) => {
-                const res = await window.piDesktop.runSlashCommand(cmd);
+                const res = await window.euler.runSlashCommand(cmd);
                 if (!res.ok && res.error) showToast("error", res.error);
                 else if (res.output) showToast("info", res.output);
               }}
               isStreaming={state.isStreaming}
               defaultStreamingBehavior={state.defaultStreamingBehavior ?? "steer"}
               queuedMessages={state.queuedMessages}
-              onClearQueue={() => window.piDesktop.clearMessageQueue()}
+              onClearQueue={() => window.euler.clearMessageQueue()}
               models={state.models}
               activeModel={state.activeModel}
               thinkingLevel={state.thinkingLevel}
               onSelectModel={async (provider, id) => {
-                const res = await window.piDesktop.setModel(provider, id);
+                const res = await window.euler.setModel(provider, id);
                 setState((prev) =>
                   prev
                     ? { ...prev, activeModel: res.activeModel, contextWindow: res.contextWindow }
@@ -1552,23 +1561,23 @@ export function App() {
                 );
               }}
               onSelectThinkingLevel={async (lvl: ThinkingLevel) => {
-                const actual = await window.piDesktop.setThinkingLevel(lvl);
+                const actual = await window.euler.setThinkingLevel(lvl);
                 setState((prev) => (prev ? { ...prev, thinkingLevel: actual } : prev));
               }}
               contextWindow={state.contextWindow}
               onRefreshContext={async () => {
-                const cw = await window.piDesktop.refreshContext();
+                const cw = await window.euler.refreshContext();
                 setState((prev) => (prev ? { ...prev, contextWindow: cw } : prev));
               }}
               onCompactNow={async () => {
-                const res = await window.piDesktop.compactNow();
+                const res = await window.euler.compactNow();
                 if (!res.ok) showToast("error", res.error || "上下文压缩失败。");
                 else showToast("info", "上下文已完成压缩。");
               }}
               permissionMode={state.permissionMode}
               planReturnMode={state.planReturnMode}
               onSelectPermissionMode={async (mode: PermissionMode) => {
-                const actual = await window.piDesktop.setPermissionMode(mode);
+                const actual = await window.euler.setPermissionMode(mode);
                 setState((prev) =>
                   prev
                     ? {

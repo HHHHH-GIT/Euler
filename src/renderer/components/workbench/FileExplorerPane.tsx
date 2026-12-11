@@ -70,7 +70,7 @@ export function FileExplorerPane({
     if (!force && children[path]) return;
     setLoading((current) => new Set(current).add(path));
     try {
-      const entries = await window.piDesktop.readDirectory(path);
+      const entries = await window.euler.readDirectory(path);
       setChildren((current) => ({ ...current, [path]: entries }));
       setError("");
     } catch (reason) {
@@ -114,7 +114,7 @@ export function FileExplorerPane({
     let cancelled = false;
     void (async () => {
       try {
-        const result = await window.piDesktop.readFilePreview(externalPreviewRequest.path);
+        const result = await window.euler.readFilePreview(externalPreviewRequest.path);
         if (cancelled) return;
         setPreview(result);
         setPreviewMode(externalPreviewRequest.line ? "source" : "rendered");
@@ -158,7 +158,7 @@ export function FileExplorerPane({
   const createPath = async () => {
     const name = createName.trim();
     if (!name || !createKind) return;
-    const result = await window.piDesktop.createPath(activeWorkspace, name, createKind === "folder");
+    const result = await window.euler.createPath(activeWorkspace, name, createKind === "folder");
     if (!result.ok) {
       setError(result.error || "创建失败");
       return;
@@ -171,7 +171,7 @@ export function FileExplorerPane({
 
   const renamePath = async () => {
     if (!renaming || !renameValue.trim()) return;
-    const result = await window.piDesktop.renamePath(renaming.path, renameValue.trim());
+    const result = await window.euler.renamePath(renaming.path, renameValue.trim());
     if (!result.ok) {
       setError(result.error || "重命名失败");
       return;
@@ -185,7 +185,7 @@ export function FileExplorerPane({
   const openPreview = async (node: FileTreeNode) => {
     if (node.isDirectory) return;
     try {
-      setPreview(await window.piDesktop.readFilePreview(node.path));
+      setPreview(await window.euler.readFilePreview(node.path));
       setPreviewMode("rendered");
       setHighlightLines(null);
       setError("");
@@ -287,7 +287,7 @@ export function FileExplorerPane({
               <button
                 type="button"
                 title="在资源管理器中显示"
-                onClick={() => void window.piDesktop.revealInExplorer(node.path)}
+                onClick={() => void window.euler.revealInExplorer(node.path)}
                 className="rounded p-1 text-[var(--text-muted)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]"
               >
                 <Eye className="h-3.5 w-3.5" />
@@ -308,7 +308,7 @@ export function FileExplorerPane({
                 title="删除"
                 onClick={async () => {
                   if (window.confirm(`确定要删除「${node.name}」吗？`)) {
-                    const result = await window.piDesktop.deletePath(node.path);
+                    const result = await window.euler.deletePath(node.path);
                     if (!result.ok) setError(result.error || "删除失败");
                     else {
                       setChildren({});
@@ -477,7 +477,7 @@ export function FileExplorerPane({
             </button>
             <button
               type="button"
-              onClick={() => void window.piDesktop.revealInExplorer(preview.path)}
+              onClick={() => void window.euler.revealInExplorer(preview.path)}
               title="在资源管理器中打开"
               aria-label="在资源管理器中打开"
               className="shrink-0 rounded p-1.5 text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
@@ -487,7 +487,7 @@ export function FileExplorerPane({
             <button
               type="button"
               onClick={async () => {
-                const res = await window.piDesktop.openPathWithDefaultApp(preview.path);
+                const res = await window.euler.openPathWithDefaultApp(preview.path);
                 if (!res.ok && res.error) setError(`无法使用默认应用打开：${res.error}`);
               }}
               title="使用默认应用打开"

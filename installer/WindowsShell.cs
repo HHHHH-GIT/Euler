@@ -5,11 +5,11 @@ using System.Reflection;
 using System.Text;
 using Microsoft.Win32;
 
-namespace PiDesktopSetup
+namespace EulerSetup
 {
     internal static class WindowsShell
     {
-        private const string UninstallRegKey = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\PiDesktop";
+        private const string UninstallRegKey = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\Euler";
 
         public static string PickDefaultInstallDir()
         {
@@ -33,7 +33,7 @@ namespace PiDesktopSetup
             try
             {
                 // Prefer the first ready non-C fixed drive with ample space to avoid filling C:,
-                // falling back to %LocalAppData%\PiDesktop on single-drive machines.
+                // falling back to %LocalAppData%\Euler on single-drive machines.
                 var drives = DriveInfo.GetDrives();
                 foreach (var d in drives)
                 {
@@ -41,7 +41,7 @@ namespace PiDesktopSetup
                         !d.Name.StartsWith("C:", StringComparison.OrdinalIgnoreCase) &&
                         d.AvailableFreeSpace > 1024L * 1024 * 1024)
                     {
-                        return Path.Combine(d.Name, "PiDesktop");
+                        return Path.Combine(d.Name, "Euler");
                     }
                 }
             }
@@ -50,14 +50,14 @@ namespace PiDesktopSetup
                 // Fallback below
             }
             string local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-            return Path.Combine(string.IsNullOrEmpty(local) ? @"C:\Programs" : local, "PiDesktop");
+            return Path.Combine(string.IsNullOrEmpty(local) ? @"C:\Programs" : local, "Euler");
         }
 
         public static string BrowseForFolder(string initialDir)
         {
             var dlg = new OpenFileDialog
             {
-                Title = "选择 Pi Desktop 安装目录",
+                Title = "选择 Euler 安装目录",
                 CheckFileExists = false,
                 CheckPathExists = true,
                 ValidateNames = false,
@@ -142,12 +142,12 @@ namespace PiDesktopSetup
 
         public static string DesktopShortcutPath()
         {
-            return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), "Pi Desktop.lnk");
+            return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), "Euler.lnk");
         }
 
         public static string StartMenuFolderPath()
         {
-            return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs), "Pi Desktop");
+            return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs), "Euler");
         }
 
         public static void RegisterAddRemovePrograms(string installDir, string appVersion, string uninstallExe, string iconPath)
@@ -157,9 +157,9 @@ namespace PiDesktopSetup
                 using (var key = Registry.CurrentUser.CreateSubKey(UninstallRegKey))
                 {
                     if (key == null) return;
-                    key.SetValue("DisplayName", "Pi Desktop");
+                    key.SetValue("DisplayName", "Euler");
                     key.SetValue("DisplayVersion", appVersion);
-                    key.SetValue("Publisher", "Pi Desktop");
+                    key.SetValue("Publisher", "Euler");
                     key.SetValue("InstallLocation", installDir);
                     key.SetValue("UninstallString", "\"" + uninstallExe + "\" --uninstall");
                     key.SetValue("QuietUninstallString", "\"" + uninstallExe + "\" --uninstall --silent");

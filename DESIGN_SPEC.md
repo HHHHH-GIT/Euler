@@ -1,8 +1,8 @@
-# Pi Desktop — Architecture & Visual Design Spec
+# Euler — Architecture & Visual Design Spec
 
 ## 1. Product Direction & Anti-AI-Slop Visual Principles
 
-Pi Desktop is a standalone **Electron** desktop workbench for local **Pi Coding Agent (`v1.9.0`)**, built for portable zero-C:-pollution installation.
+Euler is a standalone **Electron** desktop workbench powered by local **Pi Coding Agent (`v1.9.0`)**, built for portable zero-C:-pollution installation.
 
 ### Visual Craft Standards (Codex Desktop / Antigravity / Linear Calm Precision)
 - **Default Light Gallery Surface + Full Dark Mode Toggle**:
@@ -107,7 +107,7 @@ Accessible via left sidebar **Settings** button (opens as clean dedicated view o
 ## 4. Architecture & IPC Contract
 
 ### Portable Storage Isolation
-Before `app.whenReady()` in `src/main/index.ts`, `resolveRuntimePaths()` detects `install-root.json` (or `PI_DESKTOP_HOME`) for portable self-contained installs — keeping `pi-runtime/`, `data/pi/`, `data/userData/`, `data/cache/`, `data/tmp/`, `data/npm-cache/`, and `data/worktrees/` inside the user's chosen `<INSTALL_DIR>`. In dev mode it respects `PI_CODING_AGENT_DIR` (falling back to `~/.pi/agent`) and loads `@earendil-works/pi-coding-agent` dynamically.
+Before `app.whenReady()` in `src/main/index.ts`, `resolveRuntimePaths()` detects `install-root.json` (or `EULER_HOME` / legacy `PI_DESKTOP_HOME`) for portable self-contained installs — keeping `pi-runtime/`, `data/pi/`, `data/userData/`, `data/cache/`, `data/tmp/`, `data/npm-cache/`, and `data/worktrees/` inside the user's chosen `<INSTALL_DIR>`. In dev mode it respects `PI_CODING_AGENT_DIR` (falling back to `~/.pi/agent`) and loads `@earendil-works/pi-coding-agent` dynamically.
 
 ### Unified Subagent Streaming Protocol (`hybrid-subagents:event` & `hybrid-subagents:control`)
 Shared via `createEventBus()` passed in `resourceLoaderOptions.eventBus`:
@@ -134,4 +134,4 @@ Shared via `createEventBus()` passed in `resourceLoaderOptions.eventBus`:
 
 ### Timeout Policy for GUI Subagents
 - External CLI runners (`codex_app_client.py`, `claude_runner.py`) support `--timeout 0` (unlimited duration) and `--stream-events` (line-buffered NDJSON).
-- `external-cli.ts` spawns `python -u` directly (bypassing PowerShell buffering) with `PI_SUBAGENTS_EXTERNAL_TIMEOUT_SEC` defaulting to `0` when `PI_DESKTOP_GUI=1` (no forced timeout; user stops manually in GUI, backed by graceful JSON-RPC `turn/interrupt` + `taskkill /T /F` + stdin EOF watchdog).
+- `external-cli.ts` spawns `python -u` directly (bypassing PowerShell buffering) with `PI_SUBAGENTS_EXTERNAL_TIMEOUT_SEC` defaulting to `0` when `EULER_GUI=1` (or legacy `PI_DESKTOP_GUI=1`) — no forced timeout; user stops manually in GUI, backed by graceful JSON-RPC `turn/interrupt` + `taskkill /T /F` + stdin EOF watchdog.

@@ -168,8 +168,8 @@ export function AccountsProvidersTab({
     setLoading(true);
     try {
       const [accList, relayList] = await Promise.all([
-        window.piDesktop.listProviderAccounts(),
-        window.piDesktop.listCustomProviders(),
+        window.euler.listProviderAccounts(),
+        window.euler.listCustomProviders(),
       ]);
       setAccounts(accList);
       setCustomRelays(relayList);
@@ -187,7 +187,7 @@ export function AccountsProvidersTab({
 
   // Listen to live OAuth flow events from main process
   useEffect(() => {
-    const off = window.piDesktop.onHostEvent((hostEv) => {
+    const off = window.euler.onHostEvent((hostEv) => {
       if (hostEv.type !== "auth_login_event") return;
       const ev: AuthLoginPushEvent = hostEv.event;
       setOauthFlow((prev) => {
@@ -310,7 +310,7 @@ export function AccountsProvidersTab({
   const handleStartOAuth = async (providerId: string) => {
     setBusyProviderId(providerId);
     try {
-      const res = await window.piDesktop.startProviderLogin(providerId, "oauth");
+      const res = await window.euler.startProviderLogin(providerId, "oauth");
       if (!res.ok) {
         onFlash(res.error || "无法启动第三方登录。", true);
       }
@@ -322,7 +322,7 @@ export function AccountsProvidersTab({
   const handleLogout = async (providerId: string, label: string) => {
     setBusyProviderId(providerId);
     try {
-      const res = await window.piDesktop.logoutProvider(providerId);
+      const res = await window.euler.logoutProvider(providerId);
       if (!res.ok) {
         onFlash(res.error || "退出登录失败。", true);
       } else {
@@ -342,7 +342,7 @@ export function AccountsProvidersTab({
     }
     setSavingApiKey(true);
     try {
-      const res = await window.piDesktop.saveProviderApiKey(apiKeyProviderId, apiKeyValue.trim());
+      const res = await window.euler.saveProviderApiKey(apiKeyProviderId, apiKeyValue.trim());
       if (!res.ok) {
         onFlash(res.error || "保存 API Key 失败。", true);
       } else {
@@ -386,7 +386,7 @@ export function AccountsProvidersTab({
       .filter(Boolean);
     setSavingRelay(true);
     try {
-      const res = await window.piDesktop.upsertCustomProvider({
+      const res = await window.euler.upsertCustomProvider({
         id: relayId.trim(),
         name: relayName.trim() || undefined,
         api: relayApi,
@@ -414,7 +414,7 @@ export function AccountsProvidersTab({
   const handleDeleteRelay = async (id: string) => {
     setSavingRelay(true);
     try {
-      const res = await window.piDesktop.deleteCustomProvider(id);
+      const res = await window.euler.deleteCustomProvider(id);
       if (!res.ok) {
         onFlash(res.error || "删除自定义中转站失败。", true);
       } else {
@@ -969,7 +969,7 @@ export function AccountsProvidersTab({
                 type="button"
                 onClick={() => {
                   if (oauthFlow.status === "running") {
-                    void window.piDesktop.cancelProviderLogin(oauthFlow.flowId);
+                    void window.euler.cancelProviderLogin(oauthFlow.flowId);
                   }
                   setOauthFlow(null);
                 }}
@@ -1003,7 +1003,7 @@ export function AccountsProvidersTab({
                     </button>
                     <button
                       type="button"
-                      onClick={() => void window.piDesktop.openExternalUrl(oauthFlow.deviceCode!.verificationUri)}
+                      onClick={() => void window.euler.openExternalUrl(oauthFlow.deviceCode!.verificationUri)}
                       className="inline-flex items-center gap-1 rounded-md bg-[var(--accent)] px-2.5 py-1 text-[12px] font-medium text-[var(--accent-ink)] hover:bg-[var(--accent-hover)]"
                     >
                       <ExternalLink className="h-3.5 w-3.5" />
@@ -1022,7 +1022,7 @@ export function AccountsProvidersTab({
                   <div className="flex items-center gap-2">
                     <button
                       type="button"
-                      onClick={() => void window.piDesktop.openExternalUrl(oauthFlow.authUrl!)}
+                      onClick={() => void window.euler.openExternalUrl(oauthFlow.authUrl!)}
                       className="inline-flex items-center gap-1.5 rounded-md border border-[var(--border-default)] bg-[var(--bg-surface)] px-2.5 py-1 text-[12px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
                     >
                       <ExternalLink className="h-3.5 w-3.5" />
@@ -1056,7 +1056,7 @@ export function AccountsProvidersTab({
                           key={opt.id}
                           type="button"
                           onClick={() =>
-                            void window.piDesktop.submitProviderLoginPrompt(
+                            void window.euler.submitProviderLoginPrompt(
                               oauthFlow.flowId,
                               oauthFlow.prompt!.promptId,
                               opt.id,
@@ -1077,7 +1077,7 @@ export function AccountsProvidersTab({
                       onSubmit={(e) => {
                         e.preventDefault();
                         if (!promptInput.trim()) return;
-                        void window.piDesktop.submitProviderLoginPrompt(
+                        void window.euler.submitProviderLoginPrompt(
                           oauthFlow.flowId,
                           oauthFlow.prompt!.promptId,
                           promptInput.trim(),
@@ -1133,7 +1133,7 @@ export function AccountsProvidersTab({
                 <button
                   type="button"
                   onClick={() => {
-                    void window.piDesktop.cancelProviderLogin(oauthFlow.flowId);
+                    void window.euler.cancelProviderLogin(oauthFlow.flowId);
                     setOauthFlow(null);
                   }}
                   className="rounded-lg border border-[var(--border-default)] bg-[var(--bg-surface)] px-3.5 py-1.5 text-[13px] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]"

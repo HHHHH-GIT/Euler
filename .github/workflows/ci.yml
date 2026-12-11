@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
     inputs:
       build_installer:
-        description: "Also build Windows Pi-Desktop-Setup.exe installer artifact"
+        description: "Also build Windows Euler-Setup.exe installer artifact"
         required: false
         default: "false"
         type: boolean
@@ -47,7 +47,7 @@ jobs:
         if: ${{ github.event_name == 'workflow_dispatch' && inputs.build_installer }}
         uses: actions/upload-artifact@v7
         with:
-          name: Pi-Desktop-Setup-win-x64
+          name: Euler-Setup-win-x64
           path: |
-            release/Pi-Desktop-Setup.exe
+            release/Euler-Setup.exe
             release/release-manifest.json

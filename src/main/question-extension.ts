@@ -162,7 +162,7 @@ interface QuestionExtensionOptions {
 
 /**
  * Desktop-only interactive question tool (`ask_user_question`).
- * Injected exclusively into Pi Desktop main-agent sessions (never loaded by CLI TUI or subagents).
+ * Injected exclusively into Euler main-agent sessions (never loaded by CLI TUI or subagents).
  */
 export function createDesktopQuestionExtension({
   questions,
@@ -175,9 +175,9 @@ export function createDesktopQuestionExtension({
         name: "ask_user_question",
         label: "向用户提问",
         description:
-          "Present 1-6 concise multiple-choice questions to the user in Pi Desktop with selectable options and automatic custom text input ('其他'). Use when facing genuine ambiguity, architectural tradeoffs, or missing preferences—including during Plan Mode. Always clarify open decisions with the user BEFORE dispatching subagents (subagents cannot ask the user directly).",
+          "Present 1-6 concise multiple-choice questions to the user in Euler with selectable options and automatic custom text input ('其他'). Use when facing genuine ambiguity, architectural tradeoffs, or missing preferences—including during Plan Mode. Always clarify open decisions with the user BEFORE dispatching subagents (subagents cannot ask the user directly).",
         promptSnippet:
-          "ask_user_question displays an interactive option card in Pi Desktop so the user can pick options or enter custom text before you proceed.",
+          "ask_user_question displays an interactive option card in Euler so the user can pick options or enter custom text before you proceed.",
         promptGuidelines: [
           "When requirements are ambiguous, multiple reasonable approaches exist, or a decision affects UX/architecture/scope, call `ask_user_question` instead of guessing.",
           "Always finish clarifying open requirements with `ask_user_question` BEFORE spawning subagents—subagents do not have access to this tool and cannot ask the user directly.",

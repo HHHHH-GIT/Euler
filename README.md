@@ -1,17 +1,32 @@
 <div align="center">
 
-# Pi Agent Desktop
+<img src="docs/images/euler-logo.svg" width="76" height="76" alt="Euler — 3D Euler Helix Logo" />
 
-**内置 Pi 内核的多引擎智能体桌面工作台 · 多引擎子代理 · 本地长期记忆 · 三方数据一键无感迁移**
+# Euler
 
-*A calm, self-contained desktop workbench for [Pi Coding Agent](https://github.com/earendil-works/pi) featuring live-streaming hybrid subagents, Codex-V2-style local long-term memory, lossless turn revert, and zero-AI programmatic migration from Claude Code, Codex & Antigravity.*
+**`e^{iπ} + 1 = 0` · 内置 Pi 内核的多智能体桌面工作台 · 混合子代理 · 本地长期记忆 · 三方数据一键无感迁移**
 
-[![CI](https://github.com/HHHHH-GIT/pi-desktop/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/HHHHH-GIT/pi-desktop/actions/workflows/ci.yml)
+*A calm, self-contained multi-agent coding workbench powered by [Pi Coding Agent](https://github.com/earendil-works/pi), uniting live-streaming hybrid subagents, Codex-V2-style local long-term memory, lossless turn revert, and zero-AI programmatic migration from Claude Code, Codex & Antigravity.*
+
+[![CI](https://github.com/HHHHH-GIT/Euler/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/HHHHH-GIT/Euler/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-2563eb.svg)](LICENSE)
 [![Platform: Windows](https://img.shields.io/badge/Platform-Windows%2010%2F11-0f172a.svg)](#安装与快速开始)
 [![Pi SDK](https://img.shields.io/badge/Pi%20SDK-v1.9.0-10b981.svg)](package.json)
 
 </div>
+
+---
+
+## 为什么叫 Euler？（$e^{i\pi} + 1 = 0$）
+
+| 符号 | 含义 |
+| :---: | :--- |
+| **`e`** | **Euler** — 本产品名，也是统领多模型与多智能体工作流的工作台本体 |
+| **`π`** | **Pi 内核** — 底层内置 `@earendil-works/pi-coding-agent` 执行引擎 |
+| **`i`** | **`for i`** — 数学里的虚数单位，更是程序员最高频的循环变量，象征 Agentic Loop 与持续迭代 |
+| **`0 / 1`** | **二进制** — 整个计算机与软件大厦的根基，代表化繁为简的确定性工程 |
+
+> 应用图标取自欧拉公式 $e^{i\theta} = \cos\theta + i\sin\theta$ 在三维空间沿实轴展开的**三维欧拉螺旋线**。
 
 ---
 
@@ -36,7 +51,7 @@
 - **三步引导向导 & 零 AI 三方无感迁移**
   - **动态飘带光晕欢迎页**：GPU 加速多层柔光丝带与浅/深色自适应磨砂界面。
   - **三模式模型登录**：支持 **10 个官方 OAuth 订阅账号**（Anthropic / OpenAI / OpenAI Codex / Google / GitHub Copilot / Kimi / xAI / OpenRouter / Meta / Radius）、**官方 API Key 自动解锁支持模型**，以及**自定义中转站一键拉取模型列表**（兼容 OpenAI `/models`、Anthropic `/v1/models`、Gemini `/v1beta/models` 并支持手填兜底）。
-  - **纯本地程序化迁移**：自动识别 **Claude Code / Antigravity / Codex** 的环境变量与目录联接，不消耗任何模型额度，将三方会话（完整保留用户提问、助手回复、思维链与严格配对的 `toolCall ↔ toolResult`，导入后可直接续聊）、`SKILL.md` 用户技能与通用 MCP 服务（自动过滤 Codex 内部专用服务）经复选确认后无损迁移至 Pi Desktop。
+  - **纯本地程序化迁移**：自动识别 **Claude Code / Antigravity / Codex** 的环境变量与目录联接，不消耗任何模型额度，将三方会话（完整保留用户提问、助手回复、思维链与严格配对的 `toolCall ↔ toolResult`，导入后可直接续聊）、`SKILL.md` 用户技能与通用 MCP 服务（自动过滤 Codex 内部专用服务）经复选确认后无损迁移至 Euler。
 - **混合多引擎子代理（[pi-hybrid-subagents](packages/pi-hybrid-subagents)）**
   - 支持进程内 Pi 子代理（`scout` / `planner` / `reviewer` / `oracle` / `worker`）与外部 `codex-cli` / `claude-cli` 子代理并行运行，右侧工作台实时流式预览思维链、工具输出、产物清单与 Git 差异，支持直接追问引导与手动终止。
   - **纯加权 Token 预算控制**：取消默认轮次硬限制，按 `input + cacheWrite + 0.1 * cacheRead + 4 * output` 统计加权消耗；通过**临时尾注（不写入历史、保护前缀缓存）**实现 85% 软交接与 100% 硬暂停，仅在双不限配置下启用 200 轮防死循环兜底。
@@ -48,7 +63,7 @@
 - **Plan 规划模式、交互式提问 & 渐进式技能披露**
   - `/plan` 命令支持只读调研、联网搜索、结构化多选提问卡片与 Markdown 计划确认后一键切换执行；`$skill` 引用以精简标签展示，避免整篇 `SKILL.md` 撑爆对话气泡。
 - **自带 Pi 内核的独立便携安装包**
-  - 自定义无边框 WPF 安装器（`Pi-Desktop-Setup.exe`）内嵌 Electron + Pi 1.9.0 内核 + `pi-hybrid-subagents` 与配套卸载器 `Uninstall.exe`，程序与后续所有对话、记忆、缓存、临时文件及 worktrees **100% 收敛在用户所选安装目录下**。
+  - 自定义无边框 WPF 安装器（`Euler-Setup.exe`）内嵌 Electron + Pi 1.9.0 内核 + `pi-hybrid-subagents` 与配套卸载器 `Uninstall.exe`，程序与后续所有对话、记忆、缓存、临时文件及 worktrees **100% 收敛在用户所选安装目录下**。
 
 ---
 
@@ -58,7 +73,7 @@
 
 ### 方式一：下载开箱即用安装包（推荐）
 
-1. 前往 [Releases](https://github.com/HHHHH-GIT/pi-desktop/releases) 下载最新 `Pi-Desktop-Setup.exe`。
+1. 前往 [Releases](https://github.com/HHHHH-GIT/Euler/releases) 下载最新 `Euler-Setup.exe`。
 2. 双击运行，选择任意安装目录（无需管理员权限，默认优先非 C 盘），点击「开始安装」。
 3. 首次启动会自动弹出三步引导页，完成模型登录与已有工具数据导入即可使用。
 
@@ -69,8 +84,8 @@
 环境要求：**Node.js >= 22**、**Git**（打包 Windows `.exe` 安装器需 Windows 内置 .NET Framework 4.8，系统已自带无需额外安装）。
 
 ```bash
-git clone https://github.com/HHHHH-GIT/pi-desktop.git
-cd pi-desktop
+git clone https://github.com/HHHHH-GIT/Euler.git
+cd Euler
 npm install
 ```
 
@@ -88,7 +103,7 @@ npm run build
 # 启动已构建的桌面端
 npm start
 
-# 构建单文件独立安装程序 -> release/Pi-Desktop-Setup.exe
+# 构建单文件独立安装程序 -> release/Euler-Setup.exe
 npm run package:installer
 ```
 
@@ -97,7 +112,7 @@ npm run package:installer
 ## 目录结构 / Project Layout
 
 ```text
-pi-desktop/
+euler/
 ├── src/
 │   ├── main/                 # Electron 主进程（Pi SDK 加载、便携路径、检查点、权限、记忆、迁移）
 │   │   └── migration/        # Claude Code / Antigravity / Codex 路径探测、解析与 Pi v3 写入器
@@ -121,10 +136,10 @@ pi-desktop/
 
 | 变量名 | 说明 | 默认值（开发模式） |
 | :--- | :--- | :--- |
-| `PI_DESKTOP_HOME` | 强制启用便携隔离根目录 | 未设置 |
+| `EULER_HOME` | 强制启用便携隔离根目录（兼容旧变量 `PI_DESKTOP_HOME`） | 未设置 |
 | `PI_CODING_AGENT_DIR` | Pi 配置、会话、记忆与技能目录 | `~/.pi/agent` |
-| `PI_DESKTOP_BASE_TEMP` | 应用 `userData` / `cache` / `tmp` 根目录 | `<PI_CODING_AGENT_DIR>/desktop-data` |
-| `PI_SUBAGENTS_WORKTREES_DIR` | 子代理隔离 Git worktrees 目录 | `<PI_DESKTOP_BASE_TEMP>/worktrees` |
+| `EULER_BASE_TEMP` | 应用 `userData` / `cache` / `tmp` 根目录（兼容 `PI_DESKTOP_BASE_TEMP`） | `<PI_CODING_AGENT_DIR>/desktop-data` |
+| `PI_SUBAGENTS_WORKTREES_DIR` | 子代理隔离 Git worktrees 目录 | `<EULER_BASE_TEMP>/worktrees` |
 | `PI_RUNTIME_DIR` | 外部 Pi 运行时目录 | `<PI_CODING_AGENT_DIR>/install` 或仓库 `node_modules` |
 
 ---

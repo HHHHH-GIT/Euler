@@ -1,6 +1,6 @@
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="Pi Desktop 安装程序"
+        Title="Euler 安装程序"
         Width="748"
         Height="534"
         WindowStyle="None"
@@ -240,16 +240,44 @@
 
             <!-- Brand Header (draggable) -->
             <StackPanel x:Name="LeftDragRegion" Grid.Row="0" Background="Transparent">
-              <Border Width="42" Height="42" CornerRadius="11" HorizontalAlignment="Left">
+              <Border Width="44" Height="44" CornerRadius="11" HorizontalAlignment="Left" BorderBrush="#26FFFFFF" BorderThickness="1">
                 <Border.Background>
-                  <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
-                    <GradientStop Color="#2563EB" Offset="0" />
-                    <GradientStop Color="#1D4ED8" Offset="1" />
+                  <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
+                    <GradientStop Color="#17181C" Offset="0" />
+                    <GradientStop Color="#0D0E11" Offset="1" />
                   </LinearGradientBrush>
                 </Border.Background>
-                <TextBlock Text="π" Foreground="#FFFFFF" FontFamily="Segoe UI, Georgia" FontSize="24" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="0,-3,0,0" />
+                <Viewbox Width="38" Height="38" Stretch="Uniform">
+                  <Canvas Width="100" Height="100">
+                    <!-- Back helix arcs -->
+                    <Path Stroke="#68707E" StrokeThickness="4.6" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"
+                          Data="M63.56,59.93L62.67,60.39L61.65,60.65L60.53,60.69L59.33,60.52L58.07,60.13L56.78,59.54L55.49,58.74L54.2,57.75L52.96,56.58L51.78,55.25L50.68,53.77L49.68,52.17L48.8,50.45L48.07,48.65L47.48,46.78L47.07,44.88L46.83,42.96L46.78,41.05L46.92,39.17L47.25,37.36L47.78,35.62L48.5,34L49.41,32.51L50.5,31.17L51.76,29.99" />
+                    <Path Stroke="#757E8D" StrokeThickness="4.6" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"
+                          Data="M48.81,72.19L47.94,72.62L46.94,72.84L45.83,72.83L44.63,72.61L43.38,72.16L42.09,71.51L40.78,70.64L39.49,69.58L38.23,68.34L37.03,66.93L35.91,65.38L34.89,63.69L33.99,61.9L33.23,60.02L32.62,58.08L32.18,56.11L31.92,54.12L31.85,52.15L31.98,50.21L32.3,48.34L32.82,46.56L33.54,44.9L34.46,43.37L35.55,42L36.83,40.81" />
+                    <!-- Central real axis -->
+                    <Line X1="26.65" Y1="68.84" X2="71.34" Y2="34.16" Stroke="#42FFFFFF" StrokeThickness="1.7" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
+                    <!-- Front-right coil -->
+                    <Path Stroke="#111215" StrokeThickness="8.4" StrokeStartLineCap="Flat" StrokeEndLineCap="Flat" StrokeLineJoin="Round"
+                          Data="M58.15,27.28L59.99,27.14L61.87,27.22L63.77,27.52L65.67,28.03L67.53,28.74L69.34,29.63L71.05,30.69L72.66,31.9L74.13,33.23L75.44,34.65L76.59,36.14L77.54,37.67L78.31,39.2L78.86,40.72L79.21,42.19L79.35,43.58L79.29,44.88L79.04,46.04L78.59,47.07L77.98,47.92L77.2,48.6" />
+                    <Path Stroke="#DDE2EB" StrokeThickness="5.1" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"
+                          Data="M51.76,29.99L53.17,29L54.72,28.22L56.39,27.64L58.15,27.28L59.99,27.14L61.87,27.22L63.77,27.52L65.67,28.03L67.53,28.74L69.34,29.63L71.05,30.69L72.66,31.9L74.13,33.23L75.44,34.65L76.59,36.14L77.54,37.67L78.31,39.2L78.86,40.72L79.21,42.19L79.35,43.58L79.29,44.88L79.04,46.04L78.59,47.07L77.98,47.92L77.2,48.6" />
+                    <!-- Front-middle coil -->
+                    <Path Stroke="#111215" StrokeThickness="8.4" StrokeStartLineCap="Flat" StrokeEndLineCap="Flat" StrokeLineJoin="Round"
+                          Data="M43.34,38.08L45.22,37.96L47.15,38.06L49.11,38.39L51.07,38.93L53,39.68L54.87,40.61L56.66,41.72L58.33,42.97L59.87,44.34L61.26,45.81L62.47,47.34L63.5,48.91L64.32,50.48L64.94,52.03L65.35,53.52L65.54,54.93L65.53,56.24" />
+                    <Path Stroke="#F3F5F8" StrokeThickness="5.2" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"
+                          Data="M36.83,40.81L38.26,39.8L39.84,39.01L41.54,38.43L43.34,38.08L45.22,37.96L47.15,38.06L49.11,38.39L51.07,38.93L53,39.68L54.87,40.61L56.66,41.72L58.33,42.97L59.87,44.34L61.26,45.81L62.47,47.34L63.5,48.91L64.32,50.48L64.94,52.03L65.35,53.52L65.54,54.93L65.53,56.24L65.31,57.41L64.9,58.43L64.31,59.27L63.56,59.93" />
+                    <!-- Front-left coil -->
+                    <Path Stroke="#111215" StrokeThickness="8.6" StrokeStartLineCap="Flat" StrokeEndLineCap="Flat" StrokeLineJoin="Round"
+                          Data="M20.65,52.52L22.1,51.51L23.7,50.71L25.43,50.14L27.28,49.79L29.21,49.69L31.19,49.82L33.21,50.18L35.24,50.76L37.23,51.54L39.18,52.52L41.04,53.67L42.79,54.97L44.41,56.39L45.88,57.91L47.17,59.48L48.27,61.09L49.17,62.7L49.85,64.28L50.32,65.8L50.57,67.23L50.61,68.54" />
+                    <Path Stroke="#FFFFFF" StrokeThickness="5.2" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"
+                          Data="M20.65,52.52L22.1,51.51L23.7,50.71L25.43,50.14L27.28,49.79L29.21,49.69L31.19,49.82L33.21,50.18L35.24,50.76L37.23,51.54L39.18,52.52L41.04,53.67L42.79,54.97L44.41,56.39L45.88,57.91L47.17,59.48L48.27,61.09L49.17,62.7L49.85,64.28L50.32,65.8L50.57,67.23L50.61,68.54L50.44,69.71L50.08,70.72L49.53,71.56L48.81,72.19" />
+                  </Canvas>
+                </Viewbox>
               </Border>
-              <TextBlock Text="Pi Desktop" FontSize="17.5" FontWeight="SemiBold" Foreground="{StaticResource InkPrimary}" Margin="0,12,0,0" />
+              <TextBlock Text="Euler" FontSize="19" FontWeight="SemiBold" Foreground="{StaticResource InkPrimary}" Margin="0,12,0,0" />
+              <TextBlock FontFamily="Cambria Math, Georgia, Segoe UI" FontSize="11.5" Foreground="{StaticResource InkMuted}" Margin="0,2,0,0">
+                <Run Text="e" FontStyle="Italic" /><Run Text="iπ" FontSize="8.5" FontStyle="Italic" BaselineAlignment="Superscript" /><Run Text=" + 1 = 0" />
+              </TextBlock>
               <Border Background="#E8EFFD" CornerRadius="6" Padding="7,2.5" HorizontalAlignment="Left" Margin="0,7,0,0">
                 <TextBlock x:Name="VersionBadgeText" Text="v0.1.0 · 内置 Pi 1.9.0" FontSize="11" FontWeight="Medium" Foreground="#1D4ED8" />
               </Border>
@@ -405,7 +433,7 @@
             </Grid.RowDefinitions>
 
             <StackPanel Grid.Row="0">
-              <TextBlock x:Name="ProgressTitleText" Text="正在安装 Pi Desktop" FontSize="20" FontWeight="SemiBold" Foreground="{StaticResource InkPrimary}" />
+              <TextBlock x:Name="ProgressTitleText" Text="正在安装 Euler" FontSize="20" FontWeight="SemiBold" Foreground="{StaticResource InkPrimary}" />
               <TextBlock x:Name="ProgressStageText" Text="正在准备部署环境…" FontSize="13" Foreground="{StaticResource InkSecondary}" Margin="0,6,0,0" />
             </StackPanel>
 
@@ -451,7 +479,7 @@
               </Border>
               <StackPanel VerticalAlignment="Center">
                 <TextBlock Text="安装完成" FontSize="20" FontWeight="SemiBold" Foreground="{StaticResource InkPrimary}" />
-                <TextBlock Text="Pi Desktop 与内置 Pi 内核已就绪，可直接启动使用。" FontSize="12.5" Foreground="{StaticResource InkSecondary}" Margin="0,3,0,0" />
+                <TextBlock Text="Euler 与内置 Pi 内核已就绪，可直接启动使用。" FontSize="12.5" Foreground="{StaticResource InkSecondary}" Margin="0,3,0,0" />
               </StackPanel>
             </StackPanel>
 
@@ -476,7 +504,7 @@
 
             <Border Grid.Row="4" Background="{StaticResource RailBg}" CornerRadius="11" BorderBrush="{StaticResource BorderHairline}" BorderThickness="1" Padding="14,11">
               <Grid>
-                <TextBlock Text="完成后立即启动 Pi Desktop" FontSize="13" Foreground="{StaticResource InkPrimary}" VerticalAlignment="Center" />
+                <TextBlock Text="完成后立即启动 Euler" FontSize="13" Foreground="{StaticResource InkPrimary}" VerticalAlignment="Center" />
                 <CheckBox x:Name="LaunchAfterInstallToggle" Style="{StaticResource PillToggle}" IsChecked="True" HorizontalAlignment="Right" />
               </Grid>
             </Border>
@@ -500,7 +528,7 @@
             </Grid.RowDefinitions>
 
             <StackPanel Grid.Row="0">
-              <TextBlock Text="卸载 Pi Desktop" FontSize="20" FontWeight="SemiBold" Foreground="{StaticResource InkPrimary}" />
+              <TextBlock Text="卸载 Euler" FontSize="20" FontWeight="SemiBold" Foreground="{StaticResource InkPrimary}" />
               <TextBlock Text="将移除主程序、内置 Pi 内核以及桌面与开始菜单快捷方式。" FontSize="12.5" Foreground="{StaticResource InkSecondary}" TextWrapping="Wrap" Margin="0,6,0,0" />
             </StackPanel>
 
@@ -540,7 +568,7 @@
                 <TextBlock Text="✓" FontSize="20" FontWeight="Bold" Foreground="{StaticResource SuccessGreen}" HorizontalAlignment="Center" VerticalAlignment="Center" />
               </Border>
               <StackPanel VerticalAlignment="Center">
-                <TextBlock Text="已卸载 Pi Desktop" FontSize="20" FontWeight="SemiBold" Foreground="{StaticResource InkPrimary}" />
+                <TextBlock Text="已卸载 Euler" FontSize="20" FontWeight="SemiBold" Foreground="{StaticResource InkPrimary}" />
                 <TextBlock x:Name="UninstallDoneDetailText" Text="应用文件与快捷方式已清理完成。" FontSize="12.5" Foreground="{StaticResource InkSecondary}" Margin="0,4,0,0" />
               </StackPanel>
             </StackPanel>

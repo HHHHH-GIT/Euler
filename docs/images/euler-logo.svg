@@ -1,0 +1,50 @@
+<svg width="96" height="96" viewBox="0 0 100 100" fill="none" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Euler">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="100" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#17181C" />
+      <stop offset="100%" stop-color="#0D0E11" />
+    </linearGradient>
+    <linearGradient id="axis" x1="26.65" y1="68.84" x2="71.34" y2="34.16" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0" />
+      <stop offset="18%" stop-color="#FFFFFF" stop-opacity="0.26" />
+      <stop offset="82%" stop-color="#FFFFFF" stop-opacity="0.26" />
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0" />
+    </linearGradient>
+    <linearGradient id="b3" x1="63.56" y1="59.93" x2="51.76" y2="29.99" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#949CA9" />
+      <stop offset="50%" stop-color="#5F6775" />
+      <stop offset="100%" stop-color="#949CA9" />
+    </linearGradient>
+    <linearGradient id="b1" x1="48.81" y1="72.19" x2="36.83" y2="40.81" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#ABB3C0" />
+      <stop offset="50%" stop-color="#6D7685" />
+      <stop offset="100%" stop-color="#B0B8C5" />
+    </linearGradient>
+    <linearGradient id="f4" x1="51.76" y1="29.99" x2="77.2" y2="48.6" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#9DA5B3" />
+      <stop offset="52%" stop-color="#E6EAF0" />
+      <stop offset="100%" stop-color="#CDD3DE" />
+    </linearGradient>
+    <linearGradient id="f2" x1="36.83" y1="40.81" x2="63.56" y2="59.93" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#BAC2CF" />
+      <stop offset="50%" stop-color="#FAFAFC" />
+      <stop offset="100%" stop-color="#A6AEBC" />
+    </linearGradient>
+    <linearGradient id="f0" x1="20.65" y1="52.52" x2="48.81" y2="72.19" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#E4E8EF" />
+      <stop offset="48%" stop-color="#FFFFFF" />
+      <stop offset="100%" stop-color="#B8C0CD" />
+    </linearGradient>
+  </defs>
+  <rect x="2" y="2" width="96" height="96" rx="22" fill="url(#bg)" />
+  <rect x="2.75" y="2.75" width="94.5" height="94.5" rx="21.25" stroke="#FFFFFF" stroke-opacity="0.12" stroke-width="1.5" />
+  <path d="M63.56,59.93L62.67,60.39L61.65,60.65L60.53,60.69L59.33,60.52L58.07,60.13L56.78,59.54L55.49,58.74L54.2,57.75L52.96,56.58L51.78,55.25L50.68,53.77L49.68,52.17L48.8,50.45L48.07,48.65L47.48,46.78L47.07,44.88L46.83,42.96L46.78,41.05L46.92,39.17L47.25,37.36L47.78,35.62L48.5,34L49.41,32.51L50.5,31.17L51.76,29.99" stroke="url(#b3)" stroke-width="4.2" stroke-linecap="round" stroke-linejoin="round" />
+  <path d="M48.81,72.19L47.94,72.62L46.94,72.84L45.83,72.83L44.63,72.61L43.38,72.16L42.09,71.51L40.78,70.64L39.49,69.58L38.23,68.34L37.03,66.93L35.91,65.38L34.89,63.69L33.99,61.9L33.23,60.02L32.62,58.08L32.18,56.11L31.92,54.12L31.85,52.15L31.98,50.21L32.3,48.34L32.82,46.56L33.54,44.9L34.46,43.37L35.55,42L36.83,40.81" stroke="url(#b1)" stroke-width="4.2" stroke-linecap="round" stroke-linejoin="round" />
+  <line x1="26.65" y1="68.84" x2="71.34" y2="34.16" stroke="url(#axis)" stroke-width="1.55" stroke-linecap="round" />
+  <path d="M58.15,27.28L59.99,27.14L61.87,27.22L63.77,27.52L65.67,28.03L67.53,28.74L69.34,29.63L71.05,30.69L72.66,31.9L74.13,33.23L75.44,34.65L76.59,36.14L77.54,37.67L78.31,39.2L78.86,40.72L79.21,42.19L79.35,43.58L79.29,44.88L79.04,46.04L78.59,47.07L77.98,47.92L77.2,48.6" stroke="#111215" stroke-width="7.85" stroke-linecap="butt" stroke-linejoin="round" />
+  <path d="M51.76,29.99L53.17,29L54.72,28.22L56.39,27.64L58.15,27.28L59.99,27.14L61.87,27.22L63.77,27.52L65.67,28.03L67.53,28.74L69.34,29.63L71.05,30.69L72.66,31.9L74.13,33.23L75.44,34.65L76.59,36.14L77.54,37.67L78.31,39.2L78.86,40.72L79.21,42.19L79.35,43.58L79.29,44.88L79.04,46.04L78.59,47.07L77.98,47.92L77.2,48.6" stroke="url(#f4)" stroke-width="4.75" stroke-linecap="round" stroke-linejoin="round" />
+  <path d="M43.34,38.08L45.22,37.96L47.15,38.06L49.11,38.39L51.07,38.93L53,39.68L54.87,40.61L56.66,41.72L58.33,42.97L59.87,44.34L61.26,45.81L62.47,47.34L63.5,48.91L64.32,50.48L64.94,52.03L65.35,53.52L65.54,54.93L65.53,56.24" stroke="#111215" stroke-width="7.85" stroke-linecap="butt" stroke-linejoin="round" />
+  <path d="M36.83,40.81L38.26,39.8L39.84,39.01L41.54,38.43L43.34,38.08L45.22,37.96L47.15,38.06L49.11,38.39L51.07,38.93L53,39.68L54.87,40.61L56.66,41.72L58.33,42.97L59.87,44.34L61.26,45.81L62.47,47.34L63.5,48.91L64.32,50.48L64.94,52.03L65.35,53.52L65.54,54.93L65.53,56.24L65.31,57.41L64.9,58.43L64.31,59.27L63.56,59.93" stroke="url(#f2)" stroke-width="4.75" stroke-linecap="round" stroke-linejoin="round" />
+  <path d="M20.65,52.52L22.1,51.51L23.7,50.71L25.43,50.14L27.28,49.79L29.21,49.69L31.19,49.82L33.21,50.18L35.24,50.76L37.23,51.54L39.18,52.52L41.04,53.67L42.79,54.97L44.41,56.39L45.88,57.91L47.17,59.48L48.27,61.09L49.17,62.7L49.85,64.28L50.32,65.8L50.57,67.23L50.61,68.54" stroke="#111215" stroke-width="7.85" stroke-linecap="butt" stroke-linejoin="round" />
+  <path d="M20.65,52.52L22.1,51.51L23.7,50.71L25.43,50.14L27.28,49.79L29.21,49.69L31.19,49.82L33.21,50.18L35.24,50.76L37.23,51.54L39.18,52.52L41.04,53.67L42.79,54.97L44.41,56.39L45.88,57.91L47.17,59.48L48.27,61.09L49.17,62.7L49.85,64.28L50.32,65.8L50.57,67.23L50.61,68.54L50.44,69.71L50.08,70.72L49.53,71.56L48.81,72.19" stroke="url(#f0)" stroke-width="4.75" stroke-linecap="round" stroke-linejoin="round" />
+</svg>

@@ -34,7 +34,7 @@ test("resolveRuntimePaths detects portable install-root.json and keeps 100% of p
       "utf8",
     );
 
-    const fakeExe = join(appDir, "Pi Desktop.exe");
+    const fakeExe = join(appDir, "Euler.exe");
     const paths = resolveRuntimePaths({ execPath: fakeExe, env: {} });
 
     assert.equal(paths.mode, "portable");
@@ -99,6 +99,24 @@ test("resolveRuntimePaths resolves PI_CODING_AGENT_DIR or ~/.pi/agent cleanly in
     });
     assert.equal(withHome.mode, "dev");
     assert.equal(withHome.agentDir, join(fakeHome, ".pi", "agent"));
+
+    const eulerHome = join(dir, "euler-portable");
+    const withEulerHome = resolveRuntimePaths({
+      execPath: join(REPO_ROOT, "node_modules", "electron", "dist", "electron.exe"),
+      env: { EULER_HOME: eulerHome },
+      cwd: REPO_ROOT,
+    });
+    assert.equal(withEulerHome.mode, "portable");
+    assert.equal(withEulerHome.installRoot, eulerHome);
+
+    const legacyHome = join(dir, "legacy-portable");
+    const withLegacyHome = resolveRuntimePaths({
+      execPath: join(REPO_ROOT, "node_modules", "electron", "dist", "electron.exe"),
+      env: { PI_DESKTOP_HOME: legacyHome },
+      cwd: REPO_ROOT,
+    });
+    assert.equal(withLegacyHome.mode, "portable");
+    assert.equal(withLegacyHome.installRoot, legacyHome);
   } finally {
     cleanup();
   }

@@ -280,7 +280,7 @@ export function MemorySettingsTab({
 
   const loadState = useCallback(async () => {
     try {
-      const next = await window.piDesktop.getMemoryState();
+      const next = await window.euler.getMemoryState();
       setData(next);
       setSummaryDraft((prev) => (summaryDirty ? prev : next.summaryMarkdown));
     } catch (err) {
@@ -298,7 +298,7 @@ export function MemorySettingsTab({
     if (!liveStatus) return;
     setData((prev) => (prev ? { ...prev, status: liveStatus } : prev));
     if (!liveStatus.running) {
-      void window.piDesktop
+      void window.euler
         .getMemoryState()
         .then((next) => {
           setData(next);
@@ -310,7 +310,7 @@ export function MemorySettingsTab({
 
   const updateCfg = async (patch: Partial<MemoryConfigDto>, toastText?: string) => {
     try {
-      const next = await window.piDesktop.updateMemoryConfig(patch);
+      const next = await window.euler.updateMemoryConfig(patch);
       setData(next);
       if (toastText) onFlash(toastText);
     } catch (err) {
@@ -321,7 +321,7 @@ export function MemorySettingsTab({
   const handleRunNow = async () => {
     setRunningNow(true);
     try {
-      const res = await window.piDesktop.runMemoryPipelineNow();
+      const res = await window.euler.runMemoryPipelineNow();
       if (res.state) {
         setData(res.state);
         if (!summaryDirty) setSummaryDraft(res.state.summaryMarkdown);
@@ -338,7 +338,7 @@ export function MemorySettingsTab({
   const handleSaveSummary = async () => {
     setSavingSummary(true);
     try {
-      const res = await window.piDesktop.saveMemorySummary(summaryDraft);
+      const res = await window.euler.saveMemorySummary(summaryDraft);
       if (!res.ok) {
         onFlash(res.error || "保存记忆总览失败。", true);
       } else if (res.state) {
@@ -368,7 +368,7 @@ export function MemorySettingsTab({
     }
     setAddingNote(true);
     try {
-      const res = await window.piDesktop.addMemoryNote(title || content.slice(0, 24), content);
+      const res = await window.euler.addMemoryNote(title || content.slice(0, 24), content);
       if (!res.ok) {
         onFlash(res.error || "添加规则失败。", true);
       } else if (res.state) {
@@ -383,7 +383,7 @@ export function MemorySettingsTab({
   };
 
   const handleDeleteNote = async (fileName: string) => {
-    const res = await window.piDesktop.deleteMemoryNote(fileName);
+    const res = await window.euler.deleteMemoryNote(fileName);
     if (!res.ok) onFlash(res.error || "删除规则失败。", true);
     else if (res.state) {
       setData(res.state);
@@ -392,7 +392,7 @@ export function MemorySettingsTab({
   };
 
   const handleDeleteSummary = async (threadId: string) => {
-    const res = await window.piDesktop.deleteMemorySummaryEntry(threadId);
+    const res = await window.euler.deleteMemorySummaryEntry(threadId);
     if (!res.ok) onFlash(res.error || "删除记录失败。", true);
     else if (res.state) {
       setData(res.state);
@@ -401,7 +401,7 @@ export function MemorySettingsTab({
   };
 
   const handleToggleExclude = async (sessionId: string, currentlyExcluded: boolean) => {
-    const next = await window.piDesktop.toggleSessionMemoryExcluded(sessionId, !currentlyExcluded);
+    const next = await window.euler.toggleSessionMemoryExcluded(sessionId, !currentlyExcluded);
     setData(next);
     onFlash(!currentlyExcluded ? "已将该对话排除在记忆之外。" : "已恢复该对话参与记忆。");
   };
@@ -411,7 +411,7 @@ export function MemorySettingsTab({
       prev ? { ...prev, status: { ...prev.status, lastError: undefined } } : prev,
     );
     try {
-      const next = await window.piDesktop.dismissMemoryError();
+      const next = await window.euler.dismissMemoryError();
       setData(next);
     } catch {
       // Already dismissed locally
@@ -419,7 +419,7 @@ export function MemorySettingsTab({
   };
 
   const handleResetAll = async () => {
-    const res = await window.piDesktop.resetAllMemories();
+    const res = await window.euler.resetAllMemories();
     setConfirmReset(false);
     if (!res.ok) onFlash(res.error || "清空记忆失败。", true);
     else if (res.state) {
@@ -464,7 +464,7 @@ export function MemorySettingsTab({
         <div className="flex items-center gap-2 shrink-0">
           <button
             type="button"
-            onClick={() => void window.piDesktop.revealInExplorer(data.memoryRoot)}
+            onClick={() => void window.euler.revealInExplorer(data.memoryRoot)}
             title={data.memoryRoot}
             className="inline-flex items-center gap-1.5 rounded-[8px] border border-[var(--border-default)] bg-[var(--bg-surface)] px-3 py-1.5 text-[12.5px] font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] transition-colors"
           >

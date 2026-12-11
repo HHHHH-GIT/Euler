@@ -142,7 +142,7 @@ export function DiffWorktreesPane({
     setLoading(true);
     setArtifactsLoading(true);
     setError("");
-    const gitTask = window.piDesktop
+    const gitTask = window.euler
       .getGitStatus(targetCwd)
       .then(async (gitResult) => {
         setStatus(gitResult);
@@ -151,7 +151,7 @@ export function DiffWorktreesPane({
             selectedPath && gitResult.changes.some((c) => c.relativePath === selectedPath)
               ? selectedPath
               : undefined;
-          setDiff(await window.piDesktop.getGitDiff(targetCwd, nextPath));
+          setDiff(await window.euler.getGitDiff(targetCwd, nextPath));
         } else {
           setSelectedPath(null);
           setDiff("");
@@ -164,7 +164,7 @@ export function DiffWorktreesPane({
       })
       .finally(() => setLoading(false));
 
-    const artTask = window.piDesktop
+    const artTask = window.euler
       .listMainArtifacts()
       .then((mainArts) => {
         setArtifacts(mainArts);
@@ -195,7 +195,7 @@ export function DiffWorktreesPane({
     setError("");
     setSelectedPath(path || null);
     try {
-      setDiff(await window.piDesktop.getGitDiff(targetCwd, path));
+      setDiff(await window.euler.getGitDiff(targetCwd, path));
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : String(reason));
     } finally {
@@ -216,9 +216,9 @@ export function DiffWorktreesPane({
     setArtifactPreview(null);
     try {
       const [diffRes, previewRes] = await Promise.all([
-        window.piDesktop.getMainArtifactDiff(item.path).catch(() => ""),
+        window.euler.getMainArtifactDiff(item.path).catch(() => ""),
         item.status !== "deleted"
-          ? window.piDesktop.readFilePreview(item.path).catch(() => null)
+          ? window.euler.readFilePreview(item.path).catch(() => null)
           : Promise.resolve(null),
       ]);
       setArtifactDiff(diffRes);
@@ -340,7 +340,7 @@ export function DiffWorktreesPane({
             </button>
             <button
               type="button"
-              onClick={() => void window.piDesktop.revealInExplorer(targetCwd)}
+              onClick={() => void window.euler.revealInExplorer(targetCwd)}
               title="在资源管理器中打开"
               className="rounded p-1.5 text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
             >
@@ -464,7 +464,7 @@ export function DiffWorktreesPane({
                               title="在资源管理器中显示"
                               onClick={(e) => {
                                 e.stopPropagation();
-                                void window.piDesktop.revealInExplorer(item.path);
+                                void window.euler.revealInExplorer(item.path);
                               }}
                               className="hidden rounded p-1 text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] group-hover:inline-flex"
                             >
@@ -523,7 +523,7 @@ export function DiffWorktreesPane({
                 </div>
                 <button
                   type="button"
-                  onClick={() => void window.piDesktop.revealInExplorer(selectedArtifact.path)}
+                  onClick={() => void window.euler.revealInExplorer(selectedArtifact.path)}
                   title="在资源管理器中打开"
                   aria-label="在资源管理器中打开"
                   className="shrink-0 rounded p-1 text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
@@ -532,7 +532,7 @@ export function DiffWorktreesPane({
                 </button>
                 <button
                   type="button"
-                  onClick={() => void window.piDesktop.openPathWithDefaultApp(selectedArtifact.path)}
+                  onClick={() => void window.euler.openPathWithDefaultApp(selectedArtifact.path)}
                   title="使用默认应用打开"
                   aria-label="使用默认应用打开"
                   className="shrink-0 rounded p-1 text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"

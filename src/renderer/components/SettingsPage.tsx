@@ -33,6 +33,7 @@ import type { SettingsTabId } from "./Sidebar";
 import { formatTokens } from "@renderer/utils/format";
 import { AccountsProvidersTab } from "./AccountsProvidersTab";
 import { MemorySettingsTab } from "./MemorySettingsTab";
+import { EulerIdentityFormula, EulerLogo } from "./EulerLogo";
 import { NumberField, SelectDropdown, ToggleSwitch } from "./ui/Controls";
 
 export interface SettingsPageProps {
@@ -154,9 +155,9 @@ export function SettingsPage(props: SettingsPageProps) {
   const loadAll = async () => {
     try {
       const [s, r, b] = await Promise.all([
-        window.piDesktop.getSettings(),
-        window.piDesktop.listSubagentRoles().catch(() => [] as SubagentRoleInfo[]),
-        window.piDesktop.getSubagentBudget().catch(() => null),
+        window.euler.getSettings(),
+        window.euler.listSubagentRoles().catch(() => [] as SubagentRoleInfo[]),
+        window.euler.getSubagentBudget().catch(() => null),
       ]);
       setSnapshot(s);
       setRoles(r);
@@ -200,7 +201,7 @@ export function SettingsPage(props: SettingsPageProps) {
   const handleSaveModelsSettings = async () => {
     setSaving(true);
     try {
-      const next = await window.piDesktop.updateSettings({
+      const next = await window.euler.updateSettings({
         defaultProvider,
         defaultModel,
         defaultThinkingLevel: defaultThinking,
@@ -226,7 +227,7 @@ export function SettingsPage(props: SettingsPageProps) {
   const handleSaveModelsJson = async () => {
     setSaving(true);
     try {
-      const res = await window.piDesktop.saveModelsJson(modelsJson);
+      const res = await window.euler.saveModelsJson(modelsJson);
       if (!res.ok) {
         flash(res.error || "保存 models.json 失败。", true);
       } else {
@@ -243,7 +244,7 @@ export function SettingsPage(props: SettingsPageProps) {
     if (!pkgSource.trim()) return;
     setPkgBusy(true);
     try {
-      const res = await window.piDesktop.installPackage(pkgSource.trim());
+      const res = await window.euler.installPackage(pkgSource.trim());
       if (!res.ok) {
         flash(res.error || "安装扩展包失败。", true);
       } else {
@@ -260,7 +261,7 @@ export function SettingsPage(props: SettingsPageProps) {
   const handleRemovePkg = async (src: string) => {
     setPkgBusy(true);
     try {
-      const res = await window.piDesktop.removePackage(src);
+      const res = await window.euler.removePackage(src);
       if (!res.ok) {
         flash(res.error || "移除扩展包失败。", true);
       } else {
@@ -292,7 +293,7 @@ export function SettingsPage(props: SettingsPageProps) {
             url: mcpUrl.trim(),
           }),
     };
-    const res = await window.piDesktop.upsertMcpServer(dto);
+    const res = await window.euler.upsertMcpServer(dto);
     if (!res.ok) {
       flash(res.error || "保存 MCP 服务失败。", true);
     } else {
@@ -307,7 +308,7 @@ export function SettingsPage(props: SettingsPageProps) {
   };
 
   const handleRemoveMcp = async (name: string, scope: "global" | "project") => {
-    const res = await window.piDesktop.removeMcpServer(name, scope);
+    const res = await window.euler.removeMcpServer(name, scope);
     if (!res.ok) {
       flash(res.error || "移除 MCP 服务失败。", true);
     } else {
@@ -318,7 +319,7 @@ export function SettingsPage(props: SettingsPageProps) {
   };
 
   const handleSaveBudget = async () => {
-    const res = await window.piDesktop.updateSubagentBudget({
+    const res = await window.euler.updateSubagentBudget({
       perRunWeightedTokens: Math.max(0, Math.round(perRunWeightedTokens)),
       maxTotalTokens: Math.max(0, Math.round(maxTokens)),
       maxConcurrent: Math.max(1, Math.round(maxConcurrent)),
@@ -817,7 +818,7 @@ export function SettingsPage(props: SettingsPageProps) {
                           key={m.id}
                           type="button"
                           onClick={async () => {
-                            await window.piDesktop.updateSettings({ defaultPermissionMode: m.id });
+                            await window.euler.updateSettings({ defaultPermissionMode: m.id });
                             onPermissionModeChange(m.id);
                             await loadAll();
                             flash(`默认权限已切换为「${m.label}」。`);
@@ -849,7 +850,7 @@ export function SettingsPage(props: SettingsPageProps) {
                           key={opt.id}
                           type="button"
                           onClick={async () => {
-                            await window.piDesktop.updateSettings({ defaultStreamingBehavior: opt.id });
+                            await window.euler.updateSettings({ defaultStreamingBehavior: opt.id });
                             onStreamingBehaviorChange(opt.id);
                             await loadAll();
                             flash(`运行中默认发送已切换为「${opt.label}」。`);
@@ -1041,7 +1042,7 @@ export function SettingsPage(props: SettingsPageProps) {
                         key={t.id}
                         type="button"
                         onClick={async () => {
-                          await window.piDesktop.updateSettings({ theme: t.id });
+                          await window.euler.updateSettings({ theme: t.id });
                           onThemeChange(t.id);
                           await loadAll();
                         }}
@@ -1104,6 +1105,14 @@ export function SettingsPage(props: SettingsPageProps) {
                     </div>
                   </div>
                 )}
+
+                <div className="flex items-center justify-between border-t border-[var(--border-subtle)] pt-4 text-[12px] text-[var(--text-muted)]">
+                  <div className="flex items-center gap-2">
+                    <EulerLogo size={18} />
+                    <span className="font-medium text-[var(--text-secondary)]">Euler</span>
+                  </div>
+                  <EulerIdentityFormula align="left" compact />
+                </div>
               </section>
             )}
           </div>

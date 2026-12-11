@@ -88,7 +88,7 @@ export function MigrationStep({ onBack, onComplete, onSkip }: MigrationStepProps
     setDetecting(true);
     setErrorMsg(null);
     try {
-      const list = await window.piDesktop.detectMigrationSources(nextOverrides);
+      const list = await window.euler.detectMigrationSources(nextOverrides);
       setSources(list);
       setSelectedSourceIds((prev) => {
         if (prev.size > 0) {
@@ -119,7 +119,7 @@ export function MigrationStep({ onBack, onComplete, onSkip }: MigrationStepProps
   }, []);
 
   const handleChangeDir = async (id: MigrationSourceId) => {
-    const picked = await window.piDesktop.pickDirectory(`选择 ${SOURCE_SHORT_LABEL[id]} 数据目录`);
+    const picked = await window.euler.pickDirectory(`选择 ${SOURCE_SHORT_LABEL[id]} 数据目录`);
     if (!picked) return;
     const nextOverrides = { ...overrides, [id]: picked };
     setOverrides(nextOverrides);
@@ -150,7 +150,7 @@ export function MigrationStep({ onBack, onComplete, onSkip }: MigrationStepProps
     setScanning(true);
     setErrorMsg(null);
     try {
-      const res = await window.piDesktop.scanMigrationItems(activeSelectedSources);
+      const res = await window.euler.scanMigrationItems(activeSelectedSources);
       setScanResult(res);
       setSearchQuery("");
       // Default checked: non-duplicate sessions, non-conflict skills & MCP
@@ -239,7 +239,7 @@ export function MigrationStep({ onBack, onComplete, onSkip }: MigrationStepProps
     setPhase("running");
     setErrorMsg(null);
     try {
-      const res = await window.piDesktop.executeMigration({
+      const res = await window.euler.executeMigration({
         sources: activeSelectedSources,
         sessionUids: [...checkedSessions],
         skillUids: [...checkedSkills],
@@ -705,7 +705,7 @@ export function MigrationStep({ onBack, onComplete, onSkip }: MigrationStepProps
               <div>
                 <h2 className="m-0 text-[21px] font-semibold text-[var(--text-primary)]">迁移完成</h2>
                 <p className="m-0 mt-0.5 text-[13px] text-[var(--text-secondary)]">
-                  所有选中内容已转换并接入 Pi Desktop，可立即在工作台中查看和续聊。
+                  所有选中内容已转换并接入 Euler，可立即在工作台中查看和续聊。
                 </p>
               </div>
             </div>

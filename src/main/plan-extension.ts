@@ -124,7 +124,7 @@ function buildPlanModeInstructionBlock(returnMode: ExecutionPermissionMode): str
   return [
     "",
     PLAN_MODE_MARKER,
-    `You are currently in **Plan Mode（只读规划模式）**. After the user clicks「执行计划」, Pi Desktop will automatically switch back to the session's execution permission mode（「${permissionModeLabel(returnMode)}」）and begin implementation.`,
+    `You are currently in **Plan Mode（只读规划模式）**. After the user clicks「执行计划」, Euler will automatically switch back to the session's execution permission mode（「${permissionModeLabel(returnMode)}」）and begin implementation.`,
     "Follow these rules strictly while in Plan Mode:",
     "1. **Read-only research & web search**: You may inspect workspace files (`read`, `grep`, `find`, `ls`, `read_skill`, read-only shell commands, read-only subagents) and search the web (`web_search`, `web_fetch`).",
     "2. **Clarify uncertainties first**: Whenever requirements, architecture, or UX preferences are ambiguous, call `ask_user_question` to get clear answers from the user BEFORE finalizing the plan or spawning subagents (subagents cannot ask the user).",

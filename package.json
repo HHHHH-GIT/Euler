@@ -1,14 +1,14 @@
 {
-  "name": "pi-desktop",
+  "name": "euler",
   "version": "0.1.0",
   "private": true,
   "license": "MIT",
-  "description": "Desktop workbench for Pi coding agent with multi-engine subagents, long-term memory, and one-click migration from Claude Code, Codex & Antigravity",
+  "description": "Euler — Multi-agent coding workbench powered by Pi, with hybrid subagents, long-term memory, and one-click migration from Claude Code, Codex & Antigravity",
   "repository": {
     "type": "git",
-    "url": "https://github.com/HHHHH-GIT/pi-desktop.git"
+    "url": "https://github.com/HHHHH-GIT/Euler.git"
   },
-  "homepage": "https://github.com/HHHHH-GIT/pi-desktop#readme",
+  "homepage": "https://github.com/HHHHH-GIT/Euler#readme",
   "main": "./out/main/index.mjs",
   "scripts": {
     "dev": "electron-vite dev",

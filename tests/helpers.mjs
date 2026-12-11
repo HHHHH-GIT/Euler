@@ -27,7 +27,7 @@ function resolvePiNodeModules() {
 
 export const PI_RELEASE_NODE_MODULES = resolvePiNodeModules();
 
-const TEST_TEMP_BASE = process.env.PI_TEST_TEMP_DIR || join(tmpdir(), "pi-desktop-tests");
+const TEST_TEMP_BASE = process.env.EULER_TEST_TEMP_DIR || process.env.PI_TEST_TEMP_DIR || join(tmpdir(), "euler-tests");
 
 export function makeTempDir(prefix = "case") {
   mkdirSync(TEST_TEMP_BASE, { recursive: true });

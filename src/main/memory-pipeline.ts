@@ -71,7 +71,7 @@ Strict rules:
 
 /**
  * Repair common LLM JSON syntax errors:
- * - Unescaped Windows path backslashes inside string literals (e.g., `F:\PiDesktop`, `G:\造梦西游`)
+ * - Unescaped Windows path backslashes inside string literals (e.g., `F:\Euler`, `G:\Workspace`)
  * - Raw unescaped newlines / tabs / control bytes inside string literals
  * - Trailing commas before `}` or `]`
  */
@@ -125,7 +125,7 @@ export function repairLlmJsonString(input: string): string {
         i += 6;
         continue;
       }
-      // Invalid escape (most commonly Windows paths like `F:\PiDesktop` or `G:\造梦西游`) -> escape the backslash
+      // Invalid escape (most commonly Windows paths like `F:\Euler` or `G:\Workspace`) -> escape the backslash
       out += "\\\\";
       i++;
       continue;

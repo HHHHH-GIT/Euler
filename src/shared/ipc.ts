@@ -780,7 +780,7 @@ export interface TurnRevertResult {
   };
 }
 
-export interface PiDesktopApi {
+export interface EulerApi {
   bootstrap: () => Promise<AppBootstrapState>;
   // Workspaces & Sessions
   addWorkspace: () => Promise<{ workspaces: WorkspaceEntry[]; activeWorkspace: string } | null>;
@@ -928,8 +928,8 @@ export interface PiDesktopApi {
 
 declare global {
   interface Window {
-    piDesktop: PiDesktopApi;
-    piDesktopDrop?: {
+    euler: EulerApi;
+    eulerDrop?: {
       getPathForFile: (file: File) => string;
     };
   }

@@ -3,7 +3,7 @@
  *
  * Used by BOTH:
  * 1. `pi-hybrid-subagents` (`read-only` & `workspace-write` child guard)
- * 2. `pi-desktop` (`plan` mode enforcement & `regular` mode auto-approval)
+ * 2. `euler` (`plan` mode enforcement & `regular` mode auto-approval)
  *
  * Philosophy (Blacklist-First with Lexical Parsing):
  * - Parse quotes, pipes (`|`), logical chains (`&&`, `||`, `;`, newlines), and safe null redirects (`2>&1`, `2>/dev/null`, `2>$null`).

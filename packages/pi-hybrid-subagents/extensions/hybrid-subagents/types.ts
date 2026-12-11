@@ -248,7 +248,7 @@ export function resolveNonCStorageBase(): string {
 	if (envAgentDir && path.isAbsolute(envAgentDir)) {
 		return resolveStoragePath(envAgentDir);
 	}
-	const desktopHome = process.env.PI_DESKTOP_HOME?.trim();
+	const desktopHome = process.env.EULER_HOME?.trim() || process.env.PI_DESKTOP_HOME?.trim();
 	if (desktopHome && path.isAbsolute(desktopHome)) {
 		return resolveStoragePath(path.join(desktopHome, "data", "pi"));
 	}
@@ -258,7 +258,7 @@ export function resolveNonCStorageBase(): string {
 export function resolveWorktreesBase(): string {
 	const envDir = process.env.PI_SUBAGENTS_WORKTREES_DIR?.trim();
 	if (envDir) return envDir;
-	const desktopHome = process.env.PI_DESKTOP_HOME?.trim();
+	const desktopHome = process.env.EULER_HOME?.trim() || process.env.PI_DESKTOP_HOME?.trim();
 	if (desktopHome && path.isAbsolute(desktopHome)) {
 		return path.join(desktopHome, "data", "worktrees");
 	}

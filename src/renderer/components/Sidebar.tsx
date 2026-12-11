@@ -26,6 +26,7 @@ import {
 } from "lucide-react";
 import type { SessionSummary, ThemeMode, WorkspaceEntry } from "@shared/ipc";
 import { formatRelativeTime } from "@renderer/utils/format";
+import { EulerLogo } from "./EulerLogo";
 
 export type SettingsTabId = "models" | "providers" | "memory" | "skills" | "mcp" | "permissions" | "appearance";
 
@@ -303,11 +304,9 @@ export function Sidebar(props: SidebarProps) {
       {/* Top Brand + Primary Actions (Frameless Drag Bar) */}
       <div className="pi-drag-region flex h-[44px] shrink-0 items-center justify-between px-3 border-b border-[var(--border-subtle)]">
         <div className="flex items-center gap-2 min-w-0">
-          <div className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-[var(--text-primary)] text-[var(--bg-canvas)] font-mono-code text-[12px] font-semibold">
-            π
-          </div>
+          <EulerLogo size={24} />
           <span className="text-[15px] font-semibold tracking-tight text-[var(--text-primary)] truncate">
-            Pi Desktop
+            Euler
           </span>
         </div>
         <div className="pi-no-drag flex items-center gap-1">
