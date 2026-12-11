@@ -4,7 +4,7 @@
 
 # Euler
 
-**`e^{iπ} + 1 = 0` · 内置 Pi 内核的多智能体桌面工作台 · 混合子代理 · 本地长期记忆 · 三方数据一键无感迁移**
+**<i>e</i><sup><i>iπ</i></sup> + 1 = 0 · 内置 Pi 内核的多智能体桌面工作台 · 混合子代理 · 本地长期记忆 · 三方数据一键无感迁移**
 
 *A calm, self-contained multi-agent coding workbench powered by [Pi Coding Agent](https://github.com/earendil-works/pi), uniting live-streaming hybrid subagents, Codex-V2-style local long-term memory, lossless turn revert, and zero-AI programmatic migration from Claude Code, Codex & Antigravity.*
 
@@ -17,7 +17,7 @@
 
 ---
 
-## 为什么叫 Euler？（$e^{i\pi} + 1 = 0$）
+## 为什么叫 Euler？（<i>e</i><sup><i>iπ</i></sup> + 1 = 0）
 
 | 符号 | 含义 |
 | :---: | :--- |
