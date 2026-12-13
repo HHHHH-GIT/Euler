@@ -8,12 +8,16 @@ import {
   X,
   Undo2,
   Trash2,
+  Sparkles,
 } from "lucide-react";
 import type {
   AppBootstrapState,
   AttachmentItem,
   ChatContentBlock,
   ChatMessage,
+  ExpertModeConfig,
+  ExpertRunState,
+  ExpertTier,
   HostPushEvent,
   MemoryPipelineStatus,
   PermissionApprovalRequest,
@@ -40,6 +44,8 @@ import {
   type VirtualizedChatStreamHandle,
 } from "./components/VirtualizedChatStream";
 import { PlanApprovalCard, UserQuestionCard } from "./components/InteractiveCards";
+import { ExpertDagCard } from "./components/ExpertDagCard";
+import { ExpertModeTransition } from "./components/ExpertModeTransition";
 import { SettingsPage } from "./components/SettingsPage";
 import { OnboardingWizard } from "./components/onboarding/OnboardingWizard";
 import { WindowControls } from "./components/WindowControls";
@@ -319,6 +325,9 @@ export function App() {
   const [pendingQuestions, setPendingQuestions] = useState<UserQuestionRequest[]>([]);
   const [pendingPlan, setPendingPlan] = useState<PlanProposal | null>(null);
   const [executingPlan, setExecutingPlan] = useState(false);
+  const [expertRuns, setExpertRuns] = useState<ExpertRunState[]>([]);
+  const [expertEntranceTick, setExpertEntranceTick] = useState(0);
+  const prevExpertEnabledRef = useRef<boolean | null>(null);
   const [memoryStatus, setMemoryStatus] = useState<MemoryPipelineStatus | null>(null);
 
   // UI Chrome state
@@ -326,9 +335,9 @@ export function App() {
   const [settingsTab, setSettingsTab] = useState<SettingsTabId>("models");
   const [onboardingStep, setOnboardingStep] = useState<1 | 2 | 3 | null>(null);
   const onboardingCheckedRef = useRef(false);
-  const [leftOpen, setLeftOpen] = useState(true);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [rightOpen, setRightOpen] = useState(true);
-  const [leftWidth, setLeftWidth] = useState(260);
+  const [leftWidth, setLeftWidth] = useState(284);
   const [rightWidth, setRightWidth] = useState(440);
   const [workbenchTab, setWorkbenchTab] = useState<WorkbenchTab>("files");
   const [selectedSubagentId, setSelectedSubagentId] = useState<string | null>(null);
@@ -447,7 +456,12 @@ export function App() {
     setPendingApprovals(boot.pendingApprovals || []);
     setPendingQuestions(boot.pendingQuestions || []);
     setPendingPlan(boot.pendingPlan ?? null);
+    setExpertRuns(boot.expertRuns || []);
+    if (prevExpertEnabledRef.current === null) {
+      prevExpertEnabledRef.current = Boolean(boot.expertMode?.enabled);
+    }
     document.documentElement.dataset.theme = boot.theme || "light";
+    document.documentElement.dataset.reducedMotion = boot.expertMode?.reducedMotion ? "true" : "false";
   }, []);
 
   // Initial bootstrap + IPC push stream
@@ -490,6 +504,45 @@ export function App() {
           if (ev.state.pendingPlan !== undefined) {
             setPendingPlan(ev.state.pendingPlan);
           }
+          if (ev.state.expertMode !== undefined) {
+            document.documentElement.dataset.reducedMotion = ev.state.expertMode.reducedMotion ? "true" : "false";
+            const wasEnabled = prevExpertEnabledRef.current;
+            const nowEnabled = Boolean(ev.state.expertMode.enabled);
+            prevExpertEnabledRef.current = nowEnabled;
+            if (wasEnabled === false && nowEnabled) {
+              setExpertEntranceTick((t) => t + 1);
+            }
+          }
+          if (ev.state.expertRuns !== undefined) {
+            setExpertRuns(ev.state.expertRuns);
+          }
+          break;
+        case "expert_mode_changed": {
+          document.documentElement.dataset.reducedMotion = ev.config.reducedMotion ? "true" : "false";
+          const wasEnabled = prevExpertEnabledRef.current;
+          const nowEnabled = Boolean(ev.config.enabled);
+          prevExpertEnabledRef.current = nowEnabled;
+          if (wasEnabled === false && nowEnabled) {
+            setExpertEntranceTick((t) => t + 1);
+          }
+          setState((prev) => (prev ? { ...prev, expertMode: ev.config } : prev));
+          break;
+        }
+        case "expert_run_updated":
+          if (ev.run.status === "pending_approval") stickToBottomRef.current = true;
+          setExpertRuns((prev) => {
+            const idx = prev.findIndex((r) => r.runId === ev.run.runId);
+            if (idx >= 0) {
+              const next = [...prev];
+              next[idx] = ev.run;
+              return next;
+            }
+            return [...prev, ev.run];
+          });
+          setRefreshTick((t) => t + 1);
+          break;
+        case "expert_runs_replace":
+          setExpertRuns(ev.runs);
           break;
         case "sessions_status":
           setState((prev) => (prev ? { ...prev, sessions: ev.sessions } : prev));
@@ -730,7 +783,7 @@ export function App() {
     const el = chatScrollRef.current;
     if (!el || !stickToBottomRef.current) return;
     el.scrollTop = el.scrollHeight;
-  }, [state?.messages, pendingApprovals, pendingQuestions, pendingPlan, pendingDispatchSessionId]);
+  }, [state?.messages, pendingApprovals, pendingQuestions, pendingPlan, expertRuns, pendingDispatchSessionId]);
 
   // Pane drag resize handlers (bounded dynamically to window width so center pane never collapses)
   const startResize = (side: "left" | "right", startX: number) => {
@@ -738,9 +791,10 @@ export function App() {
     const onMove = (e: MouseEvent) => {
       const dx = e.clientX - startX;
       if (side === "left") {
-        setLeftWidth(Math.max(210, Math.min(360, startVal + dx)));
+        setLeftWidth(Math.max(268, Math.min(380, startVal + dx)));
       } else {
-        const maxRight = Math.max(360, Math.min(760, window.innerWidth - (leftOpen ? leftWidth : 0) - 440));
+        const effectiveLeft = sidebarCollapsed ? 56 : leftWidth;
+        const maxRight = Math.max(360, Math.min(760, window.innerWidth - effectiveLeft - 440));
         setRightWidth(Math.max(320, Math.min(maxRight, startVal - dx)));
       }
     };
@@ -1028,6 +1082,75 @@ export function App() {
     }
   };
 
+  const handleToggleExpertMode = useCallback(
+    async (enabled: boolean) => {
+      try {
+        const wasEnabled = prevExpertEnabledRef.current;
+        prevExpertEnabledRef.current = enabled;
+        if (!wasEnabled && enabled) {
+          setExpertEntranceTick((t) => t + 1);
+        }
+        setState((prev) =>
+          prev
+            ? {
+                ...prev,
+                expertMode: { ...prev.expertMode, enabled },
+              }
+            : prev,
+        );
+        const next = await window.euler.setExpertModeEnabled(enabled);
+        document.documentElement.dataset.reducedMotion = next.reducedMotion ? "true" : "false";
+        setState((prev) => (prev ? { ...prev, expertMode: next } : prev));
+      } catch (err) {
+        showToast("error", err instanceof Error ? err.message : "切换专家模式失败。");
+      }
+    },
+    [showToast],
+  );
+
+  const handleExecuteExpertRun = useCallback(
+    async (runId: string) => {
+      const res = await window.euler.executeExpertRun(runId);
+      if (!res.ok) showToast("error", res.error || "启动专家编排失败。");
+    },
+    [showToast],
+  );
+
+  const handleCancelExpertRun = useCallback(
+    async (runId: string) => {
+      const res = await window.euler.cancelExpertRun(runId);
+      if (!res.ok) showToast("error", res.error || "中止专家编排失败。");
+      else showToast("info", "已中止专家编排。");
+    },
+    [showToast],
+  );
+
+  const handleDismissExpertRun = useCallback(async (runId: string) => {
+    await window.euler.dismissExpertRun(runId);
+    setExpertRuns((prev) => prev.filter((r) => r.runId !== runId));
+  }, []);
+
+  const handleToggleExpertPathTier = useCallback(
+    async (runId: string, pathId: string, tier: ExpertTier) => {
+      const res = await window.euler.updateExpertPlanPathTier(runId, pathId, tier);
+      if (!res.ok) {
+        showToast("error", res.error || "切换路径模型失败。");
+      } else if (res.run) {
+        setExpertRuns((prev) => prev.map((r) => (r.runId === res.run!.runId ? res.run! : r)));
+      }
+    },
+    [showToast],
+  );
+
+  const handleRetryExpertTask = useCallback(
+    async (runId: string, taskId: string, escalateToExpert = false) => {
+      const res = await window.euler.retryExpertTask(runId, taskId, escalateToExpert);
+      if (!res.ok) showToast("error", res.error || "重试节点失败。");
+      else showToast("info", escalateToExpert ? "已升配专家模型重试该节点。" : "已开始重试该节点。");
+    },
+    [showToast],
+  );
+
   const windowControls = (
     <WindowControls
       isMaximized={isMaximized}
@@ -1152,23 +1275,44 @@ export function App() {
   const projectName = activeWsObj?.name || state.activeWorkspace;
   const activeSessionObj = state.sessions.find((s) => s.filePath === state.activeSessionFile);
   const sessionTitle = activeSessionObj?.name || activeSessionObj?.firstMessage || "新会话";
+  const expertModeConfig: ExpertModeConfig = state.expertMode ?? {
+    enabled: false,
+    lightRoute: null,
+    expertRoute: null,
+    maxRejections: 2,
+    autoEscalateSuffix: true,
+    maxConcurrentPaths: 3,
+    gitWorktreeIsolation: true,
+    autoCleanupWorktrees: true,
+    verificationMode: "command_and_review",
+    reducedMotion: false,
+  };
+  const expertModeEnabled = Boolean(expertModeConfig.enabled);
 
   return (
     <MediaActionsContext.Provider value={mediaActions}>
     <div className="flex h-full w-full overflow-hidden bg-[var(--bg-canvas)] text-[var(--text-primary)]">
-      {/* LEFT SIDEBAR */}
-      {leftOpen && (
-        <>
-          <div style={{ width: leftWidth }} className="shrink-0 h-full overflow-hidden">
-            <Sidebar
-              workspaces={state.workspaces}
-              activeWorkspace={state.activeWorkspace}
-              sessions={state.sessions}
-              activeSessionFile={switchingSessionFile ?? state.activeSessionFile}
-              switchingSessionFile={switchingSessionFile}
-              activeView={activeView}
-              theme={state.theme}
-              onAddWorkspace={async () => {
+      {/* LEFT SIDEBAR (Expanded OR 56px Enterprise Mini Icon Rail) */}
+      <div
+        style={{
+          width: sidebarCollapsed ? 56 : leftWidth,
+          transition: "width 180ms var(--ease-out)",
+        }}
+        className="shrink-0 h-full overflow-hidden"
+      >
+        <Sidebar
+          workspaces={state.workspaces}
+          activeWorkspace={state.activeWorkspace}
+          sessions={state.sessions}
+          activeSessionFile={switchingSessionFile ?? state.activeSessionFile}
+          switchingSessionFile={switchingSessionFile}
+          activeView={activeView}
+          theme={state.theme}
+          collapsed={sidebarCollapsed}
+          onToggleCollapse={() => setSidebarCollapsed((v) => !v)}
+          expertModeEnabled={expertModeEnabled}
+          onToggleExpertMode={handleToggleExpertMode}
+          onAddWorkspace={async () => {
                 const res = await window.euler.addWorkspace();
                 if (res) {
                   const boot = await window.euler.selectWorkspace(res.activeWorkspace);
@@ -1266,20 +1410,20 @@ export function App() {
                 setSettingsTab(tab);
                 setActiveView("settings");
               }}
-              onToggleTheme={async () => {
-                const nextTheme: ThemeMode = state.theme === "light" ? "dark" : "light";
-                document.documentElement.dataset.theme = nextTheme;
-                setState((prev) => (prev ? { ...prev, theme: nextTheme } : prev));
-                await window.euler.updateSettings({ theme: nextTheme });
-              }}
-            />
-          </div>
-          <div
-            onMouseDown={(e) => startResize("left", e.clientX)}
-            className="w-1 shrink-0 cursor-col-resize hover:bg-[var(--accent)] opacity-0 hover:opacity-40"
-            style={{ transition: "opacity 150ms var(--ease-out)" }}
-          />
-        </>
+          onToggleTheme={async () => {
+            const nextTheme: ThemeMode = state.theme === "light" ? "dark" : "light";
+            document.documentElement.dataset.theme = nextTheme;
+            setState((prev) => (prev ? { ...prev, theme: nextTheme } : prev));
+            await window.euler.updateSettings({ theme: nextTheme });
+          }}
+        />
+      </div>
+      {!sidebarCollapsed && (
+        <div
+          onMouseDown={(e) => startResize("left", e.clientX)}
+          className="w-1 shrink-0 cursor-col-resize hover:bg-[var(--accent)] opacity-0 hover:opacity-40"
+          style={{ transition: "opacity 150ms var(--ease-out)" }}
+        />
       )}
 
       {/* MAIN AREA: either Settings full view OR Center Chat + Right Workbench */}
@@ -1303,6 +1447,15 @@ export function App() {
             }}
             onStreamingBehaviorChange={(behavior) => {
               setState((prev) => (prev ? { ...prev, defaultStreamingBehavior: behavior } : prev));
+            }}
+            onExpertModeChange={(nextCfg) => {
+              document.documentElement.dataset.reducedMotion = nextCfg.reducedMotion ? "true" : "false";
+              const wasEnabled = prevExpertEnabledRef.current;
+              prevExpertEnabledRef.current = nextCfg.enabled;
+              if (wasEnabled === false && nextCfg.enabled) {
+                setExpertEntranceTick((t) => t + 1);
+              }
+              setState((prev) => (prev ? { ...prev, expertMode: nextCfg } : prev));
             }}
             onRefreshBootstrap={async () => {
               const boot = await window.euler.bootstrap();
@@ -1333,8 +1486,9 @@ export function App() {
               <div className="flex items-center gap-2 min-w-0">
                 <button
                   type="button"
-                  onClick={() => setLeftOpen((v) => !v)}
-                  title={leftOpen ? "收起左侧栏" : "展开左侧栏"}
+                  data-testid="sidebar-collapse-toggle"
+                  onClick={() => setSidebarCollapsed((v) => !v)}
+                  title={sidebarCollapsed ? "展开左侧栏" : "收起侧边栏"}
                   className="pi-no-drag flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
                 >
                   <PanelLeft className="h-4 w-4" />
@@ -1342,6 +1496,20 @@ export function App() {
                 <span className="text-[14px] font-medium text-[var(--text-primary)] truncate">
                   {sessionTitle}
                 </span>
+                {expertModeEnabled && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSettingsTab("expert");
+                      setActiveView("settings");
+                    }}
+                    title="点击配置专家模式路由与参数"
+                    className="pi-no-drag hidden sm:inline-flex shrink-0 items-center gap-1 rounded-full border border-[var(--accent)]/25 bg-[var(--accent-soft)] px-2 py-[1px] text-[11px] font-medium text-[var(--accent)] hover:bg-[var(--accent)]/15"
+                  >
+                    <Sparkles className="h-3 w-3" />
+                    Expert
+                  </button>
+                )}
                 {activeWsObj?.gitBranch && (
                   <span className="hidden sm:inline-flex items-center gap-1 font-mono-code text-[12px] text-[var(--text-muted)] shrink-0">
                     <GitBranch className="h-3 w-3" />
@@ -1411,14 +1579,74 @@ export function App() {
                 ref={chatScrollRef}
                 className="flex flex-1 flex-col overflow-y-auto pl-9 pr-4 py-6"
               >
-                {state.messages.length === 0 && pendingQuestions.length === 0 && !pendingPlan ? (
-                  <div className="flex flex-1 flex-col items-center justify-center px-6 text-center select-none">
-                    <EulerLogo size={42} className="mb-4 shadow-[0_8px_22px_rgba(15,23,42,0.12)]" />
-                    <h1 className="m-0 text-[26px] font-semibold tracking-tight text-[var(--text-primary)]">
-                      我们要在 {projectName} 中做什么？
-                    </h1>
-                    <EulerIdentityFormula piVersion={state.piVersion} className="mt-3 opacity-75 hover:opacity-100 transition-opacity duration-150" />
-                  </div>
+                {state.messages.length === 0 &&
+                pendingQuestions.length === 0 &&
+                !pendingPlan &&
+                expertRuns.length === 0 ? (
+                  expertModeEnabled ? (
+                    <div
+                      data-testid="expert-empty-hero"
+                      className="relative flex flex-1 flex-col items-center justify-center px-6 text-center select-none overflow-hidden"
+                    >
+                      {/* Restrained ambient silk-aurora halo matching Welcome palette */}
+                      <div
+                        aria-hidden="true"
+                        className="pointer-events-none absolute left-1/2 top-1/2 h-[340px] w-[540px] -translate-x-1/2 -translate-y-1/2 rounded-full"
+                        style={{
+                          background:
+                            state.theme === "dark"
+                              ? "radial-gradient(ellipse at center, rgba(56,189,248,0.14) 0%, rgba(99,102,241,0.12) 45%, rgba(15,17,22,0) 74%)"
+                              : "radial-gradient(ellipse at center, rgba(96,165,250,0.16) 0%, rgba(129,140,248,0.12) 45%, rgba(255,255,255,0) 74%)",
+                          filter: "blur(42px)",
+                        }}
+                      />
+
+                      <div className="relative mb-4 rounded-[16px] p-[2px]" style={{
+                        background:
+                          state.theme === "dark"
+                            ? "linear-gradient(135deg, rgba(56,189,248,0.55), rgba(129,140,248,0.55), rgba(167,139,250,0.45))"
+                            : "linear-gradient(135deg, rgba(56,189,248,0.6), rgba(99,102,241,0.5), rgba(167,139,250,0.45))",
+                        boxShadow:
+                          state.theme === "dark"
+                            ? "0 10px 28px -6px rgba(56,189,248,0.28)"
+                            : "0 10px 26px -6px rgba(59,130,246,0.22)",
+                      }}>
+                        <EulerLogo size={44} className="block rounded-[14px]" />
+                      </div>
+
+                      <div className="relative mb-2.5 inline-flex items-center gap-1.5 rounded-full border border-[var(--accent)]/25 bg-[var(--accent-soft)] px-3 py-0.5 text-[11.5px] font-medium text-[var(--accent)]">
+                        <Sparkles className="h-3 w-3" />
+                        <span>Expert Mode · {projectName}</span>
+                      </div>
+
+                      <h1 className="relative m-0 text-[28px] font-semibold tracking-tight text-[var(--text-primary)]">
+                        化繁为简，一次交付
+                      </h1>
+
+                      <p className="relative mt-2 mb-0 flex flex-wrap items-center justify-center gap-1.5 text-[12.5px] text-[var(--text-muted)]">
+                        <span>调研规划</span>
+                        <span className="text-[var(--text-faint)]">→</span>
+                        <span>路径并行</span>
+                        <span className="text-[var(--text-faint)]">→</span>
+                        <span>独立验收</span>
+                        <span className="text-[var(--text-faint)]">→</span>
+                        <span>汇总交付</span>
+                      </p>
+
+                      <EulerIdentityFormula
+                        piVersion={state.piVersion}
+                        className="relative mt-4 opacity-75 hover:opacity-100 transition-opacity duration-150"
+                      />
+                    </div>
+                  ) : (
+                    <div className="flex flex-1 flex-col items-center justify-center px-6 text-center select-none">
+                      <EulerLogo size={42} className="mb-4 shadow-[0_8px_22px_rgba(15,23,42,0.12)]" />
+                      <h1 className="m-0 text-[26px] font-semibold tracking-tight text-[var(--text-primary)]">
+                        我们要在 {projectName} 中做什么？
+                      </h1>
+                      <EulerIdentityFormula piVersion={state.piVersion} className="mt-3 opacity-75 hover:opacity-100 transition-opacity duration-150" />
+                    </div>
+                  )
                 ) : (
                   <VirtualizedChatStream
                     ref={chatStreamRef}
@@ -1501,6 +1729,27 @@ export function App() {
                             onDismiss={(id, exitPlan) => void handleDismissPlan(id, exitPlan)}
                           />
                         )}
+
+                        {/* Expert Mode Interactive DAG Orchestration Cards */}
+                        {expertRuns.map((run) => (
+                          <ExpertDagCard
+                            key={run.runId}
+                            run={run}
+                            theme={state.theme}
+                            isBusy={state.isStreaming}
+                            onExecute={handleExecuteExpertRun}
+                            onCancel={handleCancelExpertRun}
+                            onDismiss={handleDismissExpertRun}
+                            onTogglePathTier={handleToggleExpertPathTier}
+                            onRetryTask={handleRetryExpertTask}
+                            onOpenSubagent={openSubagentPreview}
+                            onPreviewFile={(filePath) => void handleOpenFileLink(filePath)}
+                            onRequestRevision={() => {
+                              composerInputRef.current?.focus();
+                              showToast("info", "请在下方输入框中补充需要调整的方案细节，我将重新生成计划。");
+                            }}
+                          />
+                        ))}
                       </>
                     }
                   />
@@ -1576,6 +1825,7 @@ export function App() {
               }}
               permissionMode={state.permissionMode}
               planReturnMode={state.planReturnMode}
+              expertModeEnabled={expertModeEnabled}
               onSelectPermissionMode={async (mode: PermissionMode) => {
                 const actual = await window.euler.setPermissionMode(mode);
                 setState((prev) =>
@@ -1797,6 +2047,13 @@ export function App() {
 
       {/* Fullscreen Image Lightbox Modal */}
       <ImageLightboxModal image={lightboxImage} onClose={() => setLightboxImage(null)} />
+
+      {/* Expert Mode Entrance Aurora Sweep Transition */}
+      <ExpertModeTransition
+        triggerKey={expertEntranceTick}
+        theme={state.theme}
+        reducedMotion={expertModeConfig.reducedMotion}
+      />
 
       {/* Subtle Corner Toast */}
       {toast && (

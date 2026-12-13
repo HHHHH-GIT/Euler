@@ -120,6 +120,7 @@ interface ManagedChild {
 	thinking?: ThinkingLevel;
 	maxTurns: number;
 	autoRenewals: number;
+	silentMailbox?: boolean;
 }
 
 export interface SpawnRequest {
@@ -130,11 +131,13 @@ export interface SpawnRequest {
 	context?: ContextMode;
 	sandbox?: SandboxMode;
 	worktree?: boolean;
+	worktreeBaseRef?: string;
 	model?: string;
 	thinking?: ThinkingLevel;
 	cwd?: string;
 	maxTurns?: number;
 	tokenBudget?: number;
+	silentMailbox?: boolean;
 }
 
 const errorMessage = (error: unknown) => error instanceof Error ? error.message : String(error);
@@ -517,6 +520,20 @@ export class HybridSubagentManager {
 				case "roles": {
 					const roles = [...this.getRoles(req.cwd).values()];
 					req.reply({ ok: true, roles });
+					return;
+				}
+				case "spawn": {
+					if (!this.parentCtx) {
+						throw new Error("Parent session context is not ready yet.");
+					}
+					const record = await this.spawn(
+						{
+							...req.request,
+							async: req.request.async !== false,
+						},
+						this.parentCtx,
+					);
+					req.reply({ ok: true, record });
 					return;
 				}
 				case "budget": {
@@ -1053,7 +1070,7 @@ export class HybridSubagentManager {
 		if (record.status === "completed" && !run.budgetPaused && !run.turnLimitReached) {
 			child.autoRenewals = 0;
 		}
-		const suppressMailbox = run.waiters > 0;
+		const suppressMailbox = run.waiters > 0 || Boolean(child.silentMailbox);
 		try {
 			if (this.config.watchdogEnabled) {
 				if (record.sandbox === "workspace-write") {
@@ -1376,7 +1393,12 @@ export class HybridSubagentManager {
 		let sessionFile: string | undefined;
 		try {
 			if (req.worktree) {
-				worktree = createIsolatedWorktree({ repoCwd: originCwd, worktreesBaseDir: this.config.worktreesDir, agentId: id });
+				worktree = createIsolatedWorktree({
+					repoCwd: originCwd,
+					worktreesBaseDir: this.config.worktreesDir,
+					agentId: id,
+					baseRef: req.worktreeBaseRef,
+				});
 				cwd = path.join(worktree.worktreePath, path.relative(physicalPath(worktree.repoRoot), originCwd));
 				if (!fs.statSync(cwd, { throwIfNoEntry: false })?.isDirectory()) throw new Error(`Working directory is absent in the worktree: ${cwd}`);
 			}
@@ -1403,6 +1425,7 @@ export class HybridSubagentManager {
 		const child: ManagedChild = {
 			record, role, modelSpec, parentModel, maxTurns, stopping: false,
 			toolTrace: [], touchedFiles: new Set(), timeline: [], autoRenewals: 0,
+			silentMailbox: req.silentMailbox,
 			thinking: req.thinking ?? role.thinking ?? (role.runner === "in-process" ? ctx.thinkingLevel : undefined),
 			resolvedTools: resolveChildTools({ sandbox, roleTools: role.tools, parentActiveTools: this.pi.getActiveTools() }),
 		};

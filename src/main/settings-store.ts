@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
-import type { CustomRelayModelDto, CustomRelayProviderDto, McpServerConfigDto, EulerApi, SettingsSnapshot, StreamingBehavior, WorkspaceEntry } from "@shared/ipc";
+import type { CustomRelayModelDto, CustomRelayProviderDto, ExpertModeConfig, ExpertModelRoute, ExpertVerificationMode, McpServerConfigDto, EulerApi, SettingsSnapshot, StreamingBehavior, ThinkingLevel, WorkspaceEntry } from "@shared/ipc";
 import type { AgentSession, PiSdk } from "./pi-loader";
 import { evaluateMutationPath } from "./permissions";
 import { worktreesDirectory } from "./workspace-fs";
@@ -22,6 +22,58 @@ interface Preferences {
   pinnedSessions: string[];
   sessionOrder: Record<string, string[]>;
   onboardingCompleted: boolean;
+  expertMode: ExpertModeConfig;
+}
+
+export const DEFAULT_EXPERT_MODE_CONFIG: ExpertModeConfig = {
+  enabled: false,
+  lightRoute: null,
+  expertRoute: null,
+  maxRejections: 2,
+  autoEscalateSuffix: true,
+  maxConcurrentPaths: 3,
+  gitWorktreeIsolation: true,
+  autoCleanupWorktrees: true,
+  verificationMode: "command_and_review",
+  reducedMotion: false,
+};
+
+function sanitizeExpertRoute(raw: unknown): ExpertModelRoute | null {
+  const obj = asObject(raw);
+  if (!obj) return null;
+  const provider = typeof obj.provider === "string" ? obj.provider.trim() : "";
+  const modelId = typeof obj.modelId === "string" ? obj.modelId.trim() : "";
+  if (!provider || !modelId) return null;
+  const level = obj.thinkingLevel as ThinkingLevel | undefined;
+  const thinkingLevel = level && thinkingLevels.includes(level) ? level : undefined;
+  return thinkingLevel ? { provider, modelId, thinkingLevel } : { provider, modelId };
+}
+
+function sanitizeVerificationMode(raw: unknown): ExpertVerificationMode {
+  if (raw === "command_only" || raw === "review_only" || raw === "command_and_review") return raw;
+  return DEFAULT_EXPERT_MODE_CONFIG.verificationMode;
+}
+
+function clampInt(raw: unknown, fallback: number, min: number, max: number): number {
+  if (typeof raw !== "number" || !Number.isFinite(raw)) return fallback;
+  return Math.max(min, Math.min(max, Math.round(raw)));
+}
+
+export function normalizeExpertModeConfig(raw: unknown, base: ExpertModeConfig = DEFAULT_EXPERT_MODE_CONFIG): ExpertModeConfig {
+  const obj = asObject(raw);
+  if (!obj) return structuredClone(base);
+  return {
+    enabled: typeof obj.enabled === "boolean" ? obj.enabled : base.enabled,
+    lightRoute: obj.lightRoute === null ? null : (obj.lightRoute !== undefined ? sanitizeExpertRoute(obj.lightRoute) : base.lightRoute),
+    expertRoute: obj.expertRoute === null ? null : (obj.expertRoute !== undefined ? sanitizeExpertRoute(obj.expertRoute) : base.expertRoute),
+    maxRejections: obj.maxRejections !== undefined ? clampInt(obj.maxRejections, base.maxRejections, 0, 5) : base.maxRejections,
+    autoEscalateSuffix: typeof obj.autoEscalateSuffix === "boolean" ? obj.autoEscalateSuffix : base.autoEscalateSuffix,
+    maxConcurrentPaths: obj.maxConcurrentPaths !== undefined ? clampInt(obj.maxConcurrentPaths, base.maxConcurrentPaths, 1, 6) : base.maxConcurrentPaths,
+    gitWorktreeIsolation: typeof obj.gitWorktreeIsolation === "boolean" ? obj.gitWorktreeIsolation : base.gitWorktreeIsolation,
+    autoCleanupWorktrees: typeof obj.autoCleanupWorktrees === "boolean" ? obj.autoCleanupWorktrees : base.autoCleanupWorktrees,
+    verificationMode: obj.verificationMode !== undefined ? sanitizeVerificationMode(obj.verificationMode) : base.verificationMode,
+    reducedMotion: typeof obj.reducedMotion === "boolean" ? obj.reducedMotion : base.reducedMotion,
+  };
 }
 
 function workspaceKey(path: string): string {
@@ -159,6 +211,7 @@ export class SettingsStore {
       onboardingCompleted: typeof saved.onboardingCompleted === "boolean"
         ? saved.onboardingCompleted
         : (hasPrefsFile && hadSavedWorkspaces),
+      expertMode: normalizeExpertModeConfig(saved.expertMode, DEFAULT_EXPERT_MODE_CONFIG),
     };
   }
 
@@ -264,6 +317,22 @@ export class SettingsStore {
     Object.assign(this.prefs, next);
   }
 
+  get expertMode(): ExpertModeConfig {
+    return structuredClone(this.prefs.expertMode);
+  }
+
+  setExpertModeEnabled(enabled: boolean): ExpertModeConfig {
+    const next = normalizeExpertModeConfig({ enabled }, this.prefs.expertMode);
+    this.savePreferences({ expertMode: next });
+    return structuredClone(next);
+  }
+
+  updateExpertModeConfig(patch: Partial<ExpertModeConfig>): ExpertModeConfig {
+    const next = normalizeExpertModeConfig(patch, this.prefs.expertMode);
+    this.savePreferences({ expertMode: next });
+    return structuredClone(next);
+  }
+
   getPackages(): string[] {
     const { packages } = readJson(this.settingsPath);
     if (!Array.isArray(packages)) return [];
@@ -292,6 +361,7 @@ export class SettingsStore {
       mcpServers: this.listMcpServers(cwd),
       modelsJsonRaw: readText(this.modelsPath, "{\n  \"providers\": {}\n}\n"),
       theme: this.theme, defaultPermissionMode: this.defaultPermissionMode, defaultStreamingBehavior: this.defaultStreamingBehavior,
+      expertMode: this.expertMode,
       storagePaths: {
         agentDir: this.agentDir, userDataDir: this.userDataDir, cacheDir: this.cacheDir,
         sessionsDir: join(this.agentDir, "sessions"), subagentSessionsDir: join(this.agentDir, "subagent-sessions"),

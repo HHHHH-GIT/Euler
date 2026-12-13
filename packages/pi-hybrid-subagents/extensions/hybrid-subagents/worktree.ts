@@ -43,6 +43,7 @@ export function createIsolatedWorktree(options: {
 	repoCwd: string;
 	worktreesBaseDir: string;
 	agentId: string;
+	baseRef?: string;
 }): { worktreePath: string; branch: string; repoRoot: string } {
 	const repoRoot = getGitRepoRoot(options.repoCwd);
 	if (!repoRoot) {
@@ -56,10 +57,11 @@ export function createIsolatedWorktree(options: {
 	const worktreePath = resolveStoragePath(path.join(base, options.agentId), base);
 	if (fs.existsSync(worktreePath)) throw new Error(`Worktree path already exists: ${worktreePath}`);
 	const branch = `pi-agent/${options.agentId}`;
+	const startRef = options.baseRef?.trim() || "HEAD";
 
 	fs.mkdirSync(base, { recursive: true });
 	const noHooks = process.platform === "win32" ? "NUL" : "/dev/null";
-	const res = runGit(repoRoot, ["-c", `core.hooksPath=${noHooks}`, "worktree", "add", "-b", branch, worktreePath, "HEAD"]);
+	const res = runGit(repoRoot, ["-c", `core.hooksPath=${noHooks}`, "worktree", "add", "-b", branch, worktreePath, startRef]);
 	if (!res.ok) {
 		throw new Error(`git worktree add failed: ${res.stderr || res.stdout}`);
 	}

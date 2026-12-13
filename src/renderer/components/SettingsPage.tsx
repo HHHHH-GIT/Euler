@@ -15,8 +15,11 @@ import {
   Brain,
   Sparkles,
   Download,
+  Workflow,
 } from "lucide-react";
 import type {
+  ExpertModeConfig,
+  ExpertVerificationMode,
   McpServerConfigDto,
   MemoryPipelineStatus,
   ModelItem,
@@ -47,6 +50,7 @@ export interface SettingsPageProps {
   onThemeChange: (theme: ThemeMode) => void;
   onPermissionModeChange: (mode: PermissionMode) => void;
   onStreamingBehaviorChange: (behavior: StreamingBehavior) => void;
+  onExpertModeChange?: (config: ExpertModeConfig) => void;
   onRefreshBootstrap: () => Promise<void>;
   onReloadComplete: () => Promise<void>;
   onRunDoctor: () => Promise<string>;
@@ -57,6 +61,7 @@ export interface SettingsPageProps {
 const TABS: Array<{ id: SettingsTabId; label: string; icon: React.ReactNode }> = [
   { id: "models", label: "模型与上下文", icon: <Sliders className="h-4 w-4" /> },
   { id: "providers", label: "账号与服务商", icon: <KeyRound className="h-4 w-4" /> },
+  { id: "expert", label: "专家模式", icon: <Workflow className="h-4 w-4" /> },
   { id: "memory", label: "记忆管理", icon: <Brain className="h-4 w-4" /> },
   { id: "skills", label: "技能与扩展包", icon: <Blocks className="h-4 w-4" /> },
   { id: "mcp", label: "MCP 服务", icon: <Plug className="h-4 w-4" /> },
@@ -103,6 +108,7 @@ export function SettingsPage(props: SettingsPageProps) {
     onThemeChange,
     onPermissionModeChange,
     onStreamingBehaviorChange,
+    onExpertModeChange,
     onRefreshBootstrap,
     onReloadComplete,
     onRunDoctor,
@@ -148,6 +154,20 @@ export function SettingsPage(props: SettingsPageProps) {
   const [maxAutoRenewals, setMaxAutoRenewals] = useState(2);
   const [doctorOutput, setDoctorOutput] = useState<string | null>(null);
 
+  // Expert Mode (HPD) form state
+  const [expertConfig, setExpertConfig] = useState<ExpertModeConfig>({
+    enabled: false,
+    lightRoute: null,
+    expertRoute: null,
+    maxRejections: 2,
+    autoEscalateSuffix: true,
+    maxConcurrentPaths: 3,
+    gitWorktreeIsolation: true,
+    autoCleanupWorktrees: true,
+    verificationMode: "command_and_review",
+    reducedMotion: false,
+  });
+
   useEffect(() => {
     setTab(initialTab);
   }, [initialTab]);
@@ -169,6 +189,9 @@ export function SettingsPage(props: SettingsPageProps) {
       setReserveTokens(s.compaction.reserveTokens);
       setKeepRecentTokens(s.compaction.keepRecentTokens);
       setModelsJson(s.modelsJsonRaw);
+      if (s.expertMode) {
+        setExpertConfig(s.expertMode);
+      }
       if (b) {
         if (typeof b.perRunWeightedTokens === "number") setPerRunWeightedTokens(b.perRunWeightedTokens);
         if (typeof b.maxTotalTokens === "number") setMaxTokens(b.maxTotalTokens);
@@ -329,7 +352,33 @@ export function SettingsPage(props: SettingsPageProps) {
     else flash("已更新子代理加权 Token 预算并持久化保存。");
   };
 
+  const handlePatchExpert = async (patch: Partial<ExpertModeConfig>, okMessage?: string) => {
+    const optimistic = { ...expertConfig, ...patch };
+    setExpertConfig(optimistic);
+    try {
+      const next = await window.euler.updateExpertModeConfig(patch);
+      setExpertConfig(next);
+      onExpertModeChange?.(next);
+      if (okMessage) flash(okMessage);
+    } catch (err) {
+      flash(err instanceof Error ? err.message : "保存专家模式设置失败。", true);
+    }
+  };
+
   const configuredModels = models.filter((m) => m.available);
+  const expertModelOptions = [
+    {
+      value: "",
+      label: "跟随当前会话模型",
+      description: "自动使用当前对话所选模型",
+    },
+    ...configuredModels.map((m) => ({
+      value: `${m.provider}/${m.id}`,
+      label: m.name,
+      description: `${m.provider} · ${formatTokens(m.contextWindow)}`,
+      keywords: `${m.provider} ${m.id} ${m.name}`,
+    })),
+  ];
 
   return (
     <div className="flex h-full w-full flex-col bg-[var(--bg-canvas)]">
@@ -552,6 +601,311 @@ export function SettingsPage(props: SettingsPageProps) {
                 }}
                 onFlash={flash}
               />
+            )}
+
+            {/* TAB: Expert Mode (HPD Multi-Agent Orchestration) */}
+            {tab === "expert" && (
+              <section data-testid="settings-expert-tab" className="space-y-5">
+                <h2 className="m-0 text-[18px] font-semibold tracking-[-0.015em] text-[var(--text-primary)]">
+                  专家模式
+                </h2>
+
+                {/* Enable switch */}
+                <div className="rounded-[14px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 py-3.5 flex items-center justify-between gap-4">
+                  <span className="text-[13.5px] font-medium text-[var(--text-primary)]">
+                    开启专家模式
+                  </span>
+                  <ToggleSwitch
+                    checked={expertConfig.enabled}
+                    ariaLabel="开启专家模式"
+                    onChange={(checked) =>
+                      void handlePatchExpert(
+                        { enabled: checked },
+                        checked ? "已开启专家模式。" : "已关闭专家模式。",
+                      )
+                    }
+                  />
+                </div>
+
+                {/* Model Routing */}
+                <div className="rounded-[14px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] divide-y divide-[var(--border-subtle)]">
+                  <div className="px-4 py-3">
+                    <h3 className="m-0 text-[14px] font-semibold text-[var(--text-primary)]">
+                      模型路由
+                    </h3>
+                  </div>
+
+                  <div className="p-4 grid grid-cols-1 sm:grid-cols-[1fr_160px] gap-3.5 items-end">
+                    <div className="space-y-1.5">
+                      <span className="block text-[13px] font-medium text-[var(--text-primary)]">
+                        轻量路径模型
+                      </span>
+                      <SelectDropdown
+                        testId="expert-light-model-select"
+                        value={
+                          expertConfig.lightRoute
+                            ? `${expertConfig.lightRoute.provider}/${expertConfig.lightRoute.modelId}`
+                            : ""
+                        }
+                        searchable
+                        searchPlaceholder="搜索轻量模型…"
+                        options={expertModelOptions}
+                        onChange={(val) => {
+                          if (!val) {
+                            void handlePatchExpert({ lightRoute: null }, "轻量路径已改为跟随当前会话模型。");
+                            return;
+                          }
+                          const [provider, ...rest] = val.split("/");
+                          const modelId = rest.join("/");
+                          void handlePatchExpert(
+                            {
+                              lightRoute: {
+                                provider,
+                                modelId,
+                                thinkingLevel: expertConfig.lightRoute?.thinkingLevel ?? "medium",
+                              },
+                            },
+                            "已更新轻量路径模型。",
+                          );
+                        }}
+                      />
+                    </div>
+                    <div className="space-y-1.5">
+                      <span className="block text-[12.5px] text-[var(--text-secondary)]">
+                        推理深度
+                      </span>
+                      <SelectDropdown
+                        value={expertConfig.lightRoute?.thinkingLevel ?? "medium"}
+                        disabled={!expertConfig.lightRoute}
+                        options={THINKING_OPTIONS.map((o) => ({ value: o.value, label: o.label }))}
+                        onChange={(val) => {
+                          if (!expertConfig.lightRoute) return;
+                          void handlePatchExpert(
+                            {
+                              lightRoute: {
+                                ...expertConfig.lightRoute,
+                                thinkingLevel: val as ThinkingLevel,
+                              },
+                            },
+                            "已更新轻量推理深度。",
+                          );
+                        }}
+                      />
+                    </div>
+                  </div>
+
+                  <div className="p-4 grid grid-cols-1 sm:grid-cols-[1fr_160px] gap-3.5 items-end">
+                    <div className="space-y-1.5">
+                      <span className="block text-[13px] font-medium text-[var(--text-primary)]">
+                        专家路径模型
+                      </span>
+                      <SelectDropdown
+                        testId="expert-heavy-model-select"
+                        value={
+                          expertConfig.expertRoute
+                            ? `${expertConfig.expertRoute.provider}/${expertConfig.expertRoute.modelId}`
+                            : ""
+                        }
+                        searchable
+                        searchPlaceholder="搜索专家模型…"
+                        options={expertModelOptions}
+                        onChange={(val) => {
+                          if (!val) {
+                            void handlePatchExpert({ expertRoute: null }, "专家路径已改为跟随当前会话模型。");
+                            return;
+                          }
+                          const [provider, ...rest] = val.split("/");
+                          const modelId = rest.join("/");
+                          void handlePatchExpert(
+                            {
+                              expertRoute: {
+                                provider,
+                                modelId,
+                                thinkingLevel: expertConfig.expertRoute?.thinkingLevel ?? "high",
+                              },
+                            },
+                            "已更新专家路径模型。",
+                          );
+                        }}
+                      />
+                    </div>
+                    <div className="space-y-1.5">
+                      <span className="block text-[12.5px] text-[var(--text-secondary)]">
+                        推理深度
+                      </span>
+                      <SelectDropdown
+                        value={expertConfig.expertRoute?.thinkingLevel ?? "high"}
+                        disabled={!expertConfig.expertRoute}
+                        options={THINKING_OPTIONS.map((o) => ({ value: o.value, label: o.label }))}
+                        onChange={(val) => {
+                          if (!expertConfig.expertRoute) return;
+                          void handlePatchExpert(
+                            {
+                              expertRoute: {
+                                ...expertConfig.expertRoute,
+                                thinkingLevel: val as ThinkingLevel,
+                              },
+                            },
+                            "已更新专家推理深度。",
+                          );
+                        }}
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                {/* Dynamic Retry & Verification */}
+                <div className="rounded-[14px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] divide-y divide-[var(--border-subtle)]">
+                  <div className="px-4 py-3">
+                    <h3 className="m-0 text-[14px] font-semibold text-[var(--text-primary)]">
+                      重试与验收
+                    </h3>
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3.5">
+                    <span className="text-[13.5px] font-medium text-[var(--text-primary)]">
+                      最大打回次数
+                    </span>
+                    <NumberField
+                      value={expertConfig.maxRejections}
+                      min={0}
+                      max={5}
+                      step={1}
+                      unit="次"
+                      ariaLabel="最大打回次数"
+                      className="w-32"
+                      onCommit={(v) =>
+                        void handlePatchExpert({ maxRejections: v }, "已更新最大打回次数。")
+                      }
+                    />
+                  </div>
+
+                  <div className="flex items-center justify-between gap-4 px-4 py-3.5">
+                    <span className="text-[13.5px] font-medium text-[var(--text-primary)]">
+                      轻量路径打回达上限后自动升配专家接管
+                    </span>
+                    <ToggleSwitch
+                      checked={expertConfig.autoEscalateSuffix}
+                      ariaLabel="自动升配专家接管"
+                      onChange={(checked) =>
+                        void handlePatchExpert(
+                          { autoEscalateSuffix: checked },
+                          "已更新自动升配策略。",
+                        )
+                      }
+                    />
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3.5">
+                    <span className="text-[13.5px] font-medium text-[var(--text-primary)]">
+                      独立验收方式
+                    </span>
+                    <div className="inline-flex rounded-[9px] bg-[var(--bg-subtle)] p-0.5">
+                      {(
+                        [
+                          { id: "command_and_review", label: "命令 + 审查" },
+                          { id: "command_only", label: "仅自动命令" },
+                          { id: "review_only", label: "仅专家审查" },
+                        ] as Array<{ id: ExpertVerificationMode; label: string }>
+                      ).map((opt) => (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() =>
+                            void handlePatchExpert(
+                              { verificationMode: opt.id },
+                              `验收方式已设为「${opt.label}」。`,
+                            )
+                          }
+                          className={`rounded-[7px] px-3 py-1.5 text-[12.5px] transition-all ${
+                            expertConfig.verificationMode === opt.id
+                              ? "bg-[var(--bg-surface)] font-medium text-[var(--text-primary)] shadow-[0_1px_2px_rgba(15,23,42,0.08)]"
+                              : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+
+                {/* Concurrency, Isolation & Motion */}
+                <div className="rounded-[14px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] divide-y divide-[var(--border-subtle)]">
+                  <div className="px-4 py-3">
+                    <h3 className="m-0 text-[14px] font-semibold text-[var(--text-primary)]">
+                      并发与隔离
+                    </h3>
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3.5">
+                    <span className="text-[13.5px] font-medium text-[var(--text-primary)]">
+                      最大并发路径数
+                    </span>
+                    <NumberField
+                      value={expertConfig.maxConcurrentPaths}
+                      min={1}
+                      max={6}
+                      step={1}
+                      unit="条"
+                      ariaLabel="最大并发路径数"
+                      className="w-32"
+                      onCommit={(v) =>
+                        void handlePatchExpert({ maxConcurrentPaths: v }, "已更新最大并发路径数。")
+                      }
+                    />
+                  </div>
+
+                  <div className="flex items-center justify-between gap-4 px-4 py-3.5">
+                    <span className="text-[13.5px] font-medium text-[var(--text-primary)]">
+                      Git 仓库并行 Worktree 隔离
+                    </span>
+                    <ToggleSwitch
+                      checked={expertConfig.gitWorktreeIsolation}
+                      ariaLabel="Git 仓库并行 Worktree 隔离"
+                      onChange={(checked) =>
+                        void handlePatchExpert(
+                          { gitWorktreeIsolation: checked },
+                          "已更新并行隔离选项。",
+                        )
+                      }
+                    />
+                  </div>
+
+                  <div className="flex items-center justify-between gap-4 px-4 py-3.5">
+                    <span className="text-[13.5px] font-medium text-[var(--text-primary)]">
+                      完成后自动清理临时 Worktree
+                    </span>
+                    <ToggleSwitch
+                      checked={expertConfig.autoCleanupWorktrees}
+                      disabled={!expertConfig.gitWorktreeIsolation}
+                      ariaLabel="完成后自动清理临时 Worktree"
+                      onChange={(checked) =>
+                        void handlePatchExpert(
+                          { autoCleanupWorktrees: checked },
+                          "已更新自动清理选项。",
+                        )
+                      }
+                    />
+                  </div>
+
+                  <div className="flex items-center justify-between gap-4 px-4 py-3.5">
+                    <span className="text-[13.5px] font-medium text-[var(--text-primary)]">
+                      减弱专家模式动效
+                    </span>
+                    <ToggleSwitch
+                      checked={expertConfig.reducedMotion}
+                      ariaLabel="减弱专家模式动效"
+                      onChange={(checked) =>
+                        void handlePatchExpert(
+                          { reducedMotion: checked },
+                          checked ? "已减弱专家模式动效。" : "已恢复专家模式动效。",
+                        )
+                      }
+                    />
+                  </div>
+                </div>
+              </section>
             )}
 
             {/* TAB: Memory Management */}

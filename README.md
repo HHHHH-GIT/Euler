@@ -4,9 +4,9 @@
 
 # Euler
 
-**<i>e</i><sup><i>iπ</i></sup> + 1 = 0 · 内置 Pi 内核的多智能体桌面工作台 · 混合子代理 · 本地长期记忆 · 三方数据一键无感迁移**
+**<i>e</i><sup><i>iπ</i></sup> + 1 = 0 · 内置 Pi 内核的多智能体桌面工作台 · Expert Mode 多路径并行 DAG 编排 · 混合子代理 · 本地长期记忆**
 
-*A calm, self-contained multi-agent coding workbench powered by [Pi Coding Agent](https://github.com/earendil-works/pi), uniting live-streaming hybrid subagents, Codex-V2-style local long-term memory, lossless turn revert, and zero-AI programmatic migration from Claude Code, Codex & Antigravity.*
+*A calm, self-contained multi-agent coding workbench powered by [Pi Coding Agent](https://github.com/earendil-works/pi), uniting HPD-inspired Expert Mode DAG orchestration, live-streaming hybrid subagents, Codex-V2-style local long-term memory, lossless turn revert, and zero-AI programmatic migration from Claude Code, Codex & Antigravity.*
 
 [![CI](https://github.com/HHHHH-GIT/Euler/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/HHHHH-GIT/Euler/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-2563eb.svg)](LICENSE)
@@ -32,6 +32,10 @@
 
 ## 界面预览 / Screenshots
 
+| Expert Mode（HPD 并行编排与流光输入框） | 交互式多路径 DAG 拓扑与独立验收 |
+| :---: | :---: |
+| ![Expert Mode Workspace](docs/images/expert-mode-hero.png) | ![Expert Mode DAG Graph](docs/images/expert-mode-dag.png) |
+
 | 动态飘带光晕引导页 | 三模式模型接入与一键拉取 |
 | :---: | :---: |
 | ![Welcome Onboarding](docs/images/onboarding-welcome.png) | ![Custom Relay Model Fetch](docs/images/onboarding-relay.png) |
@@ -48,6 +52,11 @@
 
 ## 核心特性 / Features
 
+- **Expert Mode（HPD 分层 · 并行 · 动态多智能体编排）**
+  - **统一只读规划流程**：开启左侧栏 `Expert Mode` 开关后进入统一编排流（`用户提问 → 只读调研规划 → 可选澄清提问 → 确定性 DAG 与每路径模型路由 → 确认执行 → 独立验收与动态恢复 → 汇总交付`），纯问答则直接给出解答。
+  - **全工作区多路径并行**：洁净 Git 仓库自动走 **Git Worktree 并行隔离**，验收后仅以干净补丁写回工作区（零污染本地 Git 历史）；**非 Git 目录、空仓库或含未提交修改的工作区**自动启用 **路径分区并行（`shared_parallel`）**，按 `ownedPaths` 实时防冲突并发调度，无需手动初始化仓库。
+  - **独立验收与有界后缀升配**：每步支持自动客观命令校验（Windows 自动对齐 Git Bash，原生支持 `&&` 链式命令）与独立只读审查；轻量路径打回达上限时锁定已完成前缀检查点，自动将失败节点及后续未完成步骤升配交由专家模型续跑（`Light → Expert`）。
+  - **交互式可折叠 DAG 卡片 & 企业级侧边栏**：支持 `DAG 拓扑图 / 结构化列表` 切换、多路径着色、待确认期路径模型档位切换、失败节点单点重试/升配重试与点击直达右侧子代理实时流；侧边栏支持收起为 `56px` 企业级图标栏，配套专属「专家模式」设置页。
 - **三步引导向导 & 零 AI 三方无感迁移**
   - **动态飘带光晕欢迎页**：GPU 加速多层柔光丝带与浅/深色自适应磨砂界面。
   - **三模式模型登录**：支持 **10 个官方 OAuth 订阅账号**（Anthropic / OpenAI / OpenAI Codex / Google / GitHub Copilot / Kimi / xAI / OpenRouter / Meta / Radius）、**官方 API Key 自动解锁支持模型**，以及**自定义中转站一键拉取模型列表**（兼容 OpenAI `/models`、Anthropic `/v1/models`、Gemini `/v1beta/models` 并支持手填兜底）。
@@ -115,10 +124,11 @@ npm run package:installer
 euler/
 ├── src/
 │   ├── main/                 # Electron 主进程（Pi SDK 加载、便携路径、检查点、权限、记忆、迁移）
+│   │   ├── hpd/              # Expert Mode 编排内核（DAG 校验、Git 检查点、独立验收、路径分区并行调度）
 │   │   └── migration/        # Claude Code / Antigravity / Codex 路径探测、解析与 Pi v3 写入器
 │   ├── preload/              # 安全隔离的 contextBridge API
 │   ├── shared/               # 前后端共享 IPC 类型契约
-│   └── renderer/             # React 19 + Tailwind v4 桌面界面与三步引导向导
+│   └── renderer/             # React 19 + Tailwind v4 桌面界面、DAG 拓扑卡片与三步引导向导
 ├── packages/
 │   └── pi-hybrid-subagents/  # 内置混合多引擎子代理扩展（角色、加权预算、shell-policy、看门狗）
 ├── installer/                # 自定义无边框 WPF 安装/卸载程序源码（C# / XAML）

@@ -8,7 +8,7 @@ import { net, shell } from "electron";
 import type {
   AppBootstrapState, AttachmentItem, AuthLoginPushEvent, ChatCompactionMeta, ChatContentBlock, ChatMemoryCitation,
   ChatMessage, ChatSubagentMailboxMeta, ChatToolCallBlock, ChatToolImage, ContextWindowSnapshot, CustomRelayProviderDto,
-  DetectedMigrationSource, ExecutionPermissionMode, HostPushEvent, MemoryConfigDto, MemoryDashboardState,
+  DetectedMigrationSource, ExecutionPermissionMode, ExpertModeConfig, ExpertRunState, ExpertTier, HostPushEvent, MemoryConfigDto, MemoryDashboardState,
   MigrationExecuteRequest, MigrationExecuteResult, MigrationScanResult, MigrationSourceId, ModelItem, PermissionDecision,
   PermissionMode, EulerApi, PlanProposal, ProviderAccountItem, QueuedMessagesSnapshot, RemoteModelCandidate,
   SessionSummary, SessionTreeNodeDto, SlashCommandItem, StreamingBehavior, SubagentFileArtifact, SubagentUsage,
@@ -26,6 +26,8 @@ import { defaultMemoryRoot, extractMemoryCitation, MemoryStore } from "./memory-
 import { detectMigrationSources, scanMigrationSources } from "./migration/detect";
 import { executeProgrammaticMigration } from "./migration/writer";
 import { createDesktopPermissionsExtension, isPathWithin, PermissionApprovals, physicalPath } from "./permissions";
+import { createExpertPlanExtension } from "./hpd/expert-plan-extension";
+import { ExpertOrchestrator } from "./hpd/orchestrator";
 import { createDesktopPlanExtension, permissionModeLabel, PlanManager } from "./plan-extension";
 import { createDesktopQuestionExtension, UserQuestionQueue } from "./question-extension";
 import { fetchRemoteModels } from "./remote-models";
@@ -34,7 +36,7 @@ import { defaultContextWindow, samePath, SettingsStore, thinkingLevels } from ".
 import { createSkillDisclosureExtension } from "./skill-disclosure-extension";
 import { SubagentBridge } from "./subagent-bridge";
 import { createDesktopWebToolsExtension } from "./web-tools-extension";
-import { diffFilesNoIndex, getGitDiff, getGitNumstatMap, getGitStatus } from "./workspace-fs";
+import { diffFilesNoIndex, getGitDiff, getGitNumstatMap, getGitStatus, worktreesDirectory } from "./workspace-fs";
 
 type PiMessage = AgentSession["messages"][number];
 type PiImage = NonNullable<PromptOptions["images"]>[number];
@@ -253,14 +255,14 @@ function assistantMessage(
   const resolvedCost = usage
     ? (estimateCost
       ? estimateCost(message.model, {
-        input: usage.input,
-        output: usage.output,
-        cacheRead: usage.cacheRead,
-        cacheWrite: usage.cacheWrite,
-        totalTokens: usage.totalTokens,
-        reportedCost: usage.cost.total,
+        input: Number(usage.input) || 0,
+        output: Number(usage.output) || 0,
+        cacheRead: Number(usage.cacheRead) || 0,
+        cacheWrite: Number(usage.cacheWrite) || 0,
+        totalTokens: Number(usage.totalTokens) || 0,
+        reportedCost: Number(usage.cost?.total) || 0,
       })
-      : { costUsd: usage.cost.total, isEstimatedCost: false })
+      : { costUsd: Number(usage.cost?.total) || 0, isEstimatedCost: false })
     : undefined;
   const hasToolCalls = blocks.some((block) => block.kind === "tool");
   const hasFinalText = blocks.some((block) => block.kind === "text" && block.text.trim().length > 0);
@@ -275,8 +277,8 @@ function assistantMessage(
   return { id, role: "assistant", timestamp: message.timestamp, blocks, modelLabel: message.provider + "/" + message.model,
     stopReason: message.stopReason, errorMessage: message.errorMessage, isFinalReport, isStreaming: false,
     ...(memoryCitation ? { memoryCitation } : {}),
-    usage: usage && resolvedCost ? { input: usage.input, output: usage.output, cacheRead: usage.cacheRead,
-      cacheWrite: usage.cacheWrite, totalTokens: usage.totalTokens, costUsd: resolvedCost.costUsd,
+    usage: usage && resolvedCost ? { input: Number(usage.input) || 0, output: Number(usage.output) || 0, cacheRead: Number(usage.cacheRead) || 0,
+      cacheWrite: Number(usage.cacheWrite) || 0, totalTokens: Number(usage.totalTokens) || 0, costUsd: resolvedCost.costUsd,
       isEstimatedCost: resolvedCost.isEstimatedCost } : undefined };
 }
 
@@ -419,6 +421,8 @@ interface SessionSlot {
   approvals: PermissionApprovals;
   questions: UserQuestionQueue;
   plans: PlanManager;
+  expert: ExpertOrchestrator;
+  expertDeliveryTurn: boolean;
   mode: PermissionMode;
   executionMode: ExecutionPermissionMode;
   liveIds: Map<string, string>;
@@ -453,6 +457,7 @@ interface StandbySlotBundle {
   approvals: PermissionApprovals;
   questions: UserQuestionQueue;
   plans: PlanManager;
+  expert: ExpertOrchestrator;
   bridge: SubagentBridge;
   servicesPromise: Promise<AgentSessionRuntime["services"]>;
   createFactory: (preloadedServices?: AgentSessionRuntime["services"]) => CreateAgentSessionRuntimeFactory;
@@ -645,7 +650,9 @@ export class PiHost {
       slot.bridge.runningCount() > 0 ||
       slot.approvals.requests().length > 0 ||
       slot.questions.requests().length > 0 ||
-      Boolean(slot.plans.getPending())
+      Boolean(slot.plans.getPending()) ||
+      slot.expert.hasActiveRunningRun() ||
+      slot.expert.hasPendingApprovalRun()
     );
   }
   private isSlotEmpty(slot: SessionSlot): boolean {
@@ -686,15 +693,15 @@ export class PiHost {
       const bare = raw.includes("/") ? raw.slice(raw.lastIndexOf("/") + 1) : raw;
       const allModels = runtime.services.modelRuntime.getModels();
       const match =
-        allModels.find((m) => (m.id.toLowerCase() === bare || `${m.provider}/${m.id}`.toLowerCase() === raw) && (m.cost.input > 0 || m.cost.output > 0)) ??
-        allModels.find((m) => m.id.toLowerCase().endsWith(`/${bare}`) && (m.cost.input > 0 || m.cost.output > 0));
-      if (!match) return { costUsd: 0, isEstimatedCost: false };
+        allModels.find((m) => (m.id.toLowerCase() === bare || `${m.provider}/${m.id}`.toLowerCase() === raw) && Boolean(m.cost) && ((m.cost.input ?? 0) > 0 || (m.cost.output ?? 0) > 0)) ??
+        allModels.find((m) => m.id.toLowerCase().endsWith(`/${bare}`) && Boolean(m.cost) && ((m.cost.input ?? 0) > 0 || (m.cost.output ?? 0) > 0));
+      if (!match || !match.cost) return { costUsd: 0, isEstimatedCost: false };
       const { cost } = match;
       const est =
-        (tokens.input * cost.input +
-          tokens.output * cost.output +
-          tokens.cacheRead * cost.cacheRead +
-          tokens.cacheWrite * cost.cacheWrite) /
+        (tokens.input * (cost.input ?? 0) +
+          tokens.output * (cost.output ?? 0) +
+          tokens.cacheRead * (cost.cacheRead ?? 0) +
+          tokens.cacheWrite * (cost.cacheWrite ?? 0)) /
         1_000_000;
       return { costUsd: est, isEstimatedCost: est > 0 };
     };
@@ -786,12 +793,16 @@ export class PiHost {
     approvals: PermissionApprovals,
     questions: UserQuestionQueue,
     plans: PlanManager,
+    expert: ExpertOrchestrator,
     bridge: SubagentBridge,
     preloadedServices?: AgentSessionRuntime["services"],
   ): CreateAgentSessionRuntimeFactory {
     const { pi } = this.options.loaded;
     const permissionsExtension = createDesktopPermissionsExtension({
-      getMode: () => getSlot()?.mode ?? this.store.defaultPermissionMode,
+      getMode: () => {
+        if (this.store.expertMode.enabled) return "plan";
+        return getSlot()?.mode ?? this.store.defaultPermissionMode;
+      },
       approvals,
       getRoles: (cwd) => bridge.listSubagentRoles(cwd),
     });
@@ -856,10 +867,18 @@ export class PiHost {
       fetcher: (url, init) => net.fetch(url, init),
     });
     const planExtension = createDesktopPlanExtension({
-      getMode: () => getSlot()?.mode ?? this.store.defaultPermissionMode,
+      getMode: () => (this.store.expertMode.enabled ? "regular" : (getSlot()?.mode ?? this.store.defaultPermissionMode)),
       getExecutionMode: () => getSlot()?.executionMode ?? this.defaultExecutionMode(),
       getSessionId: () => getSlot()?.id ?? "session",
       plans,
+    });
+    const expertPlanExtension = createExpertPlanExtension({
+      isExpertModeEnabled: () => this.store.expertMode.enabled,
+      isDeliveryTurn: () => Boolean(getSlot()?.expertDeliveryTurn),
+      getConfig: () => this.store.expertMode,
+      getExecutionMode: () => getSlot()?.executionMode ?? this.defaultExecutionMode(),
+      getSessionId: () => getSlot()?.id ?? "session",
+      orchestrator: expert,
     });
     const memoryExtension = createDesktopMemoryExtension({
       store: this.memoryStore,
@@ -896,6 +915,7 @@ export class PiHost {
               questionExtension,
               webToolsExtension,
               planExtension,
+              expertPlanExtension,
               memoryExtension,
             ],
           },
@@ -964,7 +984,86 @@ export class PiHost {
       },
       (modelLabel, usage) => this.enrichSubagentUsage(getSlot(), modelLabel, usage),
     );
-    return { bus, approvals, questions, plans, bridge };
+    const expert = new ExpertOrchestrator(this.store.userDataDir, {
+      getWorkspaceCwd: () => getSlot()?.cwd ?? this.store.activeWorkspace,
+      getWorktreesBaseDir: () => worktreesDirectory(),
+      getConfig: () => this.store.expertMode,
+      getActiveSessionModel: () => {
+        const s = getSlot()?.runtime.session;
+        if (!s?.model) return null;
+        return { provider: s.model.provider, id: s.model.id, thinkingLevel: s.thinkingLevel };
+      },
+      spawnWorker: async ({ role, name, task, cwd, sandbox, model, thinking, signal }) => {
+        const spawned = await bridge.spawnSubagent({
+          role,
+          name,
+          task,
+          cwd,
+          sandbox,
+          context: "fresh",
+          worktree: false,
+          model,
+          thinking,
+          silentMailbox: true,
+        });
+        if (!spawned.ok || !spawned.record) {
+          throw new Error(spawned.error || `无法派发子代理 ${name}`);
+        }
+        return bridge.waitForSubagentRunEnd(spawned.record.id, signal);
+      },
+      continueWorker: async ({ agentId, message, signal }) => {
+        const sent = await bridge.sendToSubagent(agentId, message, "followUp");
+        if (!sent.ok) {
+          throw new Error(sent.error || `无法向子代理 ${agentId} 追加任务`);
+        }
+        return bridge.waitForSubagentRunEnd(agentId, signal);
+      },
+      stopWorker: async (agentId) => {
+        await bridge.stopSubagent(agentId, false).catch(() => undefined);
+      },
+      onRunUpdated: (run) => {
+        const slot = getSlot();
+        if (!slot) return;
+        if (this.isForeground(slot)) {
+          this.push({ type: "expert_run_updated", run });
+        } else if (run.status === "pending_approval") {
+          const title = slot.runtime.session.sessionManager.getSessionName()?.trim() || basename(slot.cwd);
+          this.notify(`后台会话「${title}」已生成专家编排计划，等待确认执行。`, "info");
+        }
+        this.scheduleSessionsStatusPush();
+      },
+      onRunFinished: (run) => {
+        const slot = getSlot();
+        if (!slot || slot.invalidated) return;
+        const summary = run.finalSummary || `专家计划「${run.title}」执行结束（${run.status}）。`;
+        if (!this.isForeground(slot)) {
+          slot.hasUnreadDone = true;
+          this.notify(
+            run.status === "completed"
+              ? `后台专家任务「${run.title}」已完成验收并交付。`
+              : `后台专家任务「${run.title}」已暂停：${run.lastError || "存在未通过节点"}`,
+            run.status === "completed" ? "info" : "warning",
+          );
+          this.scheduleSessionsStatusPush();
+          return;
+        }
+        slot.expertDeliveryTurn = true;
+        const deliveryPrompt = [
+          `[Euler Expert Mode 编排汇总]`,
+          summary,
+          "",
+          run.status === "completed"
+            ? "以上所有步骤已通过独立验收并合入工作区。请用简洁清晰的中文向用户呈现最终交付报告（核心改动、验证结论与下一步建议），不要再调用 present_expert_plan。"
+            : "部分步骤未通过验收已暂停。请用简洁清晰的中文向用户说明当前已完成部分、具体卡点原因，并告知可在 DAG 卡片中点击失败节点重试或补充说明，不要再调用 present_expert_plan。",
+        ].join("\n");
+        void this.sendPrompt({ text: deliveryPrompt, attachments: [] })
+          .catch(() => undefined)
+          .finally(() => {
+            slot.expertDeliveryTurn = false;
+          });
+      },
+    });
+    return { bus, approvals, questions, plans, expert, bridge };
   }
 
   private clearStandbyBundle(): void {
@@ -999,10 +1098,13 @@ export class PiHost {
       this.clearStandbyBundle();
       let slotRef: SessionSlot | undefined;
       const getSlot = () => slotRef;
-      const { bus, approvals, questions, plans, bridge } = this.createSlotComponents(getSlot);
+      const { bus, approvals, questions, plans, expert, bridge } = this.createSlotComponents(getSlot);
       const { pi } = this.options.loaded;
       const permissionsExtension = createDesktopPermissionsExtension({
-        getMode: () => getSlot()?.mode ?? this.store.defaultPermissionMode,
+        getMode: () => {
+          if (this.store.expertMode.enabled) return "plan";
+          return getSlot()?.mode ?? this.store.defaultPermissionMode;
+        },
         approvals,
         getRoles: (dir) => bridge.listSubagentRoles(dir),
       });
@@ -1067,10 +1169,19 @@ export class PiHost {
         fetcher: (url, init) => net.fetch(url, init),
       });
       const planExtension = createDesktopPlanExtension({
-        getMode: () => getSlot()?.mode ?? this.store.defaultPermissionMode,
+        getMode: () => (this.store.expertMode.enabled ? "regular" : (getSlot()?.mode ?? this.store.defaultPermissionMode)),
         getExecutionMode: () => getSlot()?.executionMode ?? this.defaultExecutionMode(),
         getSessionId: () => getSlot()?.id ?? "session",
         plans,
+      });
+      const expertPlanExtension = createExpertPlanExtension({
+        isExpertModeEnabled: () => this.store.expertMode.enabled,
+        isDeliveryTurn: () => Boolean(getSlot()?.expertDeliveryTurn),
+        getConfig: () => this.store.expertMode,
+        getExecutionMode: () => getSlot()?.executionMode ?? this.defaultExecutionMode(),
+        getSessionId: () => getSlot()?.id ?? "session",
+        getWorkspaceCwd: () => getSlot()?.cwd ?? cwd,
+        orchestrator: expert,
       });
       const memoryExtension = createDesktopMemoryExtension({
         store: this.memoryStore,
@@ -1100,6 +1211,7 @@ export class PiHost {
               questionExtension,
               webToolsExtension,
               planExtension,
+              expertPlanExtension,
               memoryExtension,
             ],
           },
@@ -1122,10 +1234,11 @@ export class PiHost {
         approvals,
         questions,
         plans,
+        expert,
         bridge,
         servicesPromise,
         createFactory: (preloaded) =>
-          this.createSlotRuntimeFactory(getSlot, bus, approvals, questions, plans, bridge, preloaded),
+          this.createSlotRuntimeFactory(getSlot, bus, approvals, questions, plans, expert, bridge, preloaded),
         disposed: false,
       };
       this.standbyBundle = bundle;
@@ -1141,6 +1254,7 @@ export class PiHost {
     let approvals: PermissionApprovals;
     let questions: UserQuestionQueue;
     let plans: PlanManager;
+    let expert: ExpertOrchestrator;
     let bridge: SubagentBridge;
     let runtimeFactory: CreateAgentSessionRuntimeFactory;
 
@@ -1160,6 +1274,7 @@ export class PiHost {
         approvals = candidate.approvals;
         questions = candidate.questions;
         plans = candidate.plans;
+        expert = candidate.expert;
         bridge = candidate.bridge;
         runtimeFactory = candidate.createFactory(preloaded);
       } else {
@@ -1171,8 +1286,9 @@ export class PiHost {
         approvals = fresh.approvals;
         questions = fresh.questions;
         plans = fresh.plans;
+        expert = fresh.expert;
         bridge = fresh.bridge;
-        runtimeFactory = this.createSlotRuntimeFactory(() => slotRef, bus, approvals, questions, plans, bridge);
+        runtimeFactory = this.createSlotRuntimeFactory(() => slotRef, bus, approvals, questions, plans, expert, bridge);
       }
     } else {
       const fresh = this.createSlotComponents(() => slotRef);
@@ -1180,8 +1296,9 @@ export class PiHost {
       approvals = fresh.approvals;
       questions = fresh.questions;
       plans = fresh.plans;
+      expert = fresh.expert;
       bridge = fresh.bridge;
-      runtimeFactory = this.createSlotRuntimeFactory(() => slotRef, bus, approvals, questions, plans, bridge);
+      runtimeFactory = this.createSlotRuntimeFactory(() => slotRef, bus, approvals, questions, plans, expert, bridge);
     }
 
     const manager = sessionFile
@@ -1203,6 +1320,8 @@ export class PiHost {
       approvals,
       questions,
       plans,
+      expert,
+      expertDeliveryTurn: false,
       mode: initialMode,
       executionMode: this.defaultExecutionMode(),
       liveIds: new Map(),
@@ -1270,6 +1389,7 @@ export class PiHost {
       followUp: [...session.getFollowUpMessages()],
     };
     slot.bridge.selectSession(session.sessionId);
+    slot.expert.loadSession(session.sessionId);
     this.subscribeSlot(slot, session);
     await session.bindExtensions({
       uiContext: this.options.createUi((text, level) => {
@@ -1802,29 +1922,74 @@ export class PiHost {
 
   computeContextWindow(slot = this.currentSlot): ContextWindowSnapshot {
     const { session } = slot.runtime;
-    const usage = session.getContextUsage();
+    let usage: ReturnType<AgentSession["getContextUsage"]> | undefined;
+    try {
+      usage = session.getContextUsage();
+    } catch {
+      usage = undefined;
+    }
     const fallback = this.store.defaultContextWindow;
     const knownWindow = usage?.contextWindow ?? session.model?.contextWindow;
     const contextWindow = knownWindow && Number.isFinite(knownWindow) && knownWindow > 0 ? knownWindow : fallback;
     const effectiveLimit = fallback === defaultContextWindow ? Math.min(contextWindow, fallback) : contextWindow;
     const usedTokens = usage?.tokens ?? null;
     const instructionsAndToolsTokens = Math.ceil(((session.systemPrompt?.length ?? 0) + JSON.stringify(session.agent?.state?.tools ?? []).length) / 4);
-    const stats = session.getSessionStats();
-    let totalCostUsd = stats.cost;
+    let statsTokens = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 };
+    let totalCostUsd = 0;
+    try {
+      const stats = session.getSessionStats();
+      statsTokens = {
+        input: Number(stats.tokens?.input) || 0,
+        output: Number(stats.tokens?.output) || 0,
+        cacheRead: Number(stats.tokens?.cacheRead) || 0,
+        cacheWrite: Number(stats.tokens?.cacheWrite) || 0,
+        total: Number(stats.tokens?.total) || 0,
+      };
+      totalCostUsd = Number(stats.cost) || 0;
+    } catch {
+      // Upstream AgentSession.getSessionStats() crashes if any assistant entry lacks a `usage` object
+      // (e.g., interrupted/imported/custom JSONL records). Compute totals defensively across all entries.
+      const addSafe = (u: unknown) => {
+        if (!u || typeof u !== "object") return;
+        const rec = u as Record<string, unknown>;
+        const inp = Number(rec.input) || 0;
+        const out = Number(rec.output) || 0;
+        const cr = Number(rec.cacheRead) || 0;
+        const cw = Number(rec.cacheWrite) || 0;
+        const costObj = rec.cost as Record<string, unknown> | undefined;
+        statsTokens.input += inp;
+        statsTokens.output += out;
+        statsTokens.cacheRead += cr;
+        statsTokens.cacheWrite += cw;
+        statsTokens.total += inp + out + cr + cw;
+        totalCostUsd += Number(costObj?.total) || 0;
+      };
+      for (const entry of session.sessionManager.getEntries()) {
+        const anyEntry = entry as unknown as Record<string, unknown>;
+        if (entry.type === "branch_summary" || entry.type === "compaction" || anyEntry.type === "usage") {
+          addSafe(anyEntry.usage);
+        } else if (entry.type === "message") {
+          const msg = entry.message as unknown as Record<string, unknown>;
+          if (msg && (msg.role === "assistant" || msg.role === "toolResult")) {
+            addSafe(msg.usage);
+          }
+        }
+      }
+    }
     let isEstimatedCost = false;
     const costLookup = this.estimateReferenceCostFor(slot);
-    if (totalCostUsd === 0 && stats.tokens.total > 0) {
+    if (totalCostUsd === 0 && statsTokens.total > 0) {
       let estSum = 0;
       for (const entry of session.sessionManager.getBranch()) {
         if (entry.type === "message" && entry.message.role === "assistant" && entry.message.usage) {
           const u = entry.message.usage;
           const res = costLookup(entry.message.model, {
-            input: u.input,
-            output: u.output,
-            cacheRead: u.cacheRead,
-            cacheWrite: u.cacheWrite,
-            totalTokens: u.totalTokens,
-            reportedCost: u.cost.total,
+            input: Number(u.input) || 0,
+            output: Number(u.output) || 0,
+            cacheRead: Number(u.cacheRead) || 0,
+            cacheWrite: Number(u.cacheWrite) || 0,
+            totalTokens: Number(u.totalTokens) || 0,
+            reportedCost: Number(u.cost?.total) || 0,
           });
           estSum += res.costUsd;
           if (res.isEstimatedCost) isEstimatedCost = true;
@@ -1838,8 +2003,8 @@ export class PiHost {
       instructionsAndToolsTokens,
       conversationTokens: usedTokens === null ? 0 : Math.max(0, usedTokens - instructionsAndToolsTokens),
       freeTokens: usedTokens === null ? effectiveLimit : Math.max(0, effectiveLimit - usedTokens),
-      sessionUsage: { inputTokens: stats.tokens.input, outputTokens: stats.tokens.output, cacheReadTokens: stats.tokens.cacheRead,
-        cacheWriteTokens: stats.tokens.cacheWrite, totalTokens: stats.tokens.total, costUsd: totalCostUsd, isEstimatedCost },
+      sessionUsage: { inputTokens: statsTokens.input, outputTokens: statsTokens.output, cacheReadTokens: statsTokens.cacheRead,
+        cacheWriteTokens: statsTokens.cacheWrite, totalTokens: statsTokens.total, costUsd: totalCostUsd, isEstimatedCost },
       subagentUsage: slot.bridge.usage(),
     };
   }
@@ -2070,8 +2235,9 @@ export class PiHost {
             })
           : ["off"];
       return { provider: model.provider, id: model.id, name: model.name, contextWindow: model.contextWindow,
-        maxTokens: model.maxTokens, reasoning: model.reasoning, supportsImages: model.input.includes("image"),
-        available: available.has(model.provider + "/" + model.id), thinkingLevels: supported, cost: model.cost };
+        maxTokens: model.maxTokens, reasoning: model.reasoning, supportsImages: Array.isArray(model.input) ? model.input.includes("image") : false,
+        available: available.has(model.provider + "/" + model.id), thinkingLevels: supported,
+        cost: model.cost ?? { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } };
     });
   }
 
@@ -2113,6 +2279,8 @@ export class PiHost {
       pendingApprovals: slot.approvals.requests(),
       pendingQuestions: slot.questions.requests(),
       pendingPlan: slot.plans.getPending(),
+      expertMode: this.store.expertMode,
+      expertRuns: slot.expert.getRuns(),
       piVersion: this.options.loaded.version,
       onboardingCompleted: this.store.onboardingCompleted,
     };
@@ -2123,6 +2291,7 @@ export class PiHost {
     this.push({ type: "session_state", state });
     this.push({ type: "messages_replace", messages: state.messages });
     this.push({ type: "queue_updated", queuedMessages: state.queuedMessages });
+    this.push({ type: "expert_runs_replace", runs: state.expertRuns });
     this.push({ type: "subagent_event", event: { type: "snapshot", agents: state.subagents } });
     return state;
   }
@@ -2758,6 +2927,66 @@ export class PiHost {
     }
     this.scheduleSessionsStatusPush();
     return { ok: true, permissionMode: slot.mode };
+  }
+
+  async setExpertModeEnabled(enabled: boolean): Promise<ExpertModeConfig> {
+    await this.lifecycle;
+    const config = this.store.setExpertModeEnabled(Boolean(enabled));
+    const slot = this.activeSlot && !this.activeSlot.invalidated ? this.activeSlot : undefined;
+    if (config.enabled && slot && slot.mode === "plan") {
+      slot.mode = slot.executionMode;
+    }
+    this.push({ type: "expert_mode_changed", config });
+    if (slot && this.isForeground(slot)) {
+      this.push({
+        type: "session_state",
+        state: { expertMode: config, permissionMode: slot.mode, planReturnMode: slot.executionMode },
+      });
+    }
+    return config;
+  }
+
+  async updateExpertModeConfig(patch: Partial<ExpertModeConfig>): Promise<ExpertModeConfig> {
+    await this.lifecycle;
+    const config = this.store.updateExpertModeConfig(patch);
+    this.push({ type: "expert_mode_changed", config });
+    if (this.activeSlot && this.isForeground(this.activeSlot)) {
+      this.push({ type: "session_state", state: { expertMode: config } });
+    }
+    return config;
+  }
+
+  async updateExpertPlanPathTier(
+    runId: string,
+    pathId: string,
+    tier: ExpertTier,
+  ): Promise<{ ok: boolean; run?: ExpertRunState; error?: string }> {
+    await this.lifecycle;
+    return this.currentSlot.expert.updatePathTier(runId, pathId, tier);
+  }
+
+  async executeExpertRun(runId: string): Promise<{ ok: boolean; error?: string }> {
+    await this.lifecycle;
+    return this.currentSlot.expert.executeRun(runId);
+  }
+
+  async cancelExpertRun(runId: string): Promise<{ ok: boolean; error?: string }> {
+    await this.lifecycle;
+    return this.currentSlot.expert.cancelRun(runId);
+  }
+
+  async retryExpertTask(
+    runId: string,
+    taskId: string,
+    escalateToExpert?: boolean,
+  ): Promise<{ ok: boolean; error?: string }> {
+    await this.lifecycle;
+    return this.currentSlot.expert.retryTask(runId, taskId, Boolean(escalateToExpert));
+  }
+
+  async dismissExpertRun(runId: string): Promise<{ ok: boolean }> {
+    await this.lifecycle;
+    return this.currentSlot.expert.dismissRun(runId);
   }
 
   async refreshContext(): Promise<ContextWindowSnapshot> {

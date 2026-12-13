@@ -382,6 +382,26 @@ export type SubagentControlRequest =
 	}
 	| { action: "roles"; cwd?: string; reply: (result: { ok: boolean; roles?: RoleProfile[]; error?: string }) => void }
 	| {
+		action: "spawn";
+		request: {
+			role: string;
+			task: string;
+			name?: string;
+			async?: boolean;
+			context?: ContextMode;
+			sandbox?: SandboxMode;
+			worktree?: boolean;
+			worktreeBaseRef?: string;
+			model?: string;
+			thinking?: ThinkingLevel;
+			cwd?: string;
+			maxTurns?: number;
+			tokenBudget?: number;
+			silentMailbox?: boolean;
+		};
+		reply: (result: { ok: boolean; record?: AgentRecord; error?: string }) => void;
+	}
+	| {
 		action: "budget";
 		update?: {
 			maxTotalTokens?: number;

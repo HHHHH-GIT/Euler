@@ -57,6 +57,7 @@ export interface ComposerProps {
   onCompactNow: () => Promise<void>;
   permissionMode: PermissionMode;
   planReturnMode?: ExecutionPermissionMode;
+  expertModeEnabled?: boolean;
   onSelectPermissionMode: (mode: PermissionMode) => Promise<void>;
   skills: SkillItem[];
   commands: SlashCommandItem[];
@@ -140,6 +141,7 @@ export function Composer(props: ComposerProps) {
     onCompactNow,
     permissionMode,
     planReturnMode = "regular",
+    expertModeEnabled = false,
     onSelectPermissionMode,
     skills,
     commands,
@@ -284,7 +286,26 @@ export function Composer(props: ComposerProps) {
     return [...map.entries()];
   }, [models, modelSearch, showAllModels]);
 
-  const activePerm = PERMISSION_OPTIONS.find((p) => p.id === permissionMode) ?? PERMISSION_OPTIONS[1];
+  const visiblePermissionOptions = useMemo(
+    () =>
+      expertModeEnabled
+        ? PERMISSION_OPTIONS.filter((p) => p.id !== "plan")
+        : PERMISSION_OPTIONS,
+    [expertModeEnabled],
+  );
+  const effectiveDisplayPerm: PermissionMode =
+    expertModeEnabled && permissionMode === "plan" ? planReturnMode : permissionMode;
+  const activePerm =
+    visiblePermissionOptions.find((p) => p.id === effectiveDisplayPerm) ??
+    visiblePermissionOptions[0] ??
+    PERMISSION_OPTIONS[1];
+  const visibleQuickCommands = useMemo(
+    () =>
+      expertModeEnabled
+        ? QUICK_COMMANDS.filter((c) => c.command !== "/plan")
+        : QUICK_COMMANDS,
+    [expertModeEnabled],
+  );
   const canSend = value.trim().length > 0 || attachments.length > 0;
   const queuedSteering = queuedMessages?.steering ?? [];
   const queuedFollowUp = queuedMessages?.followUp ?? [];
@@ -404,9 +425,9 @@ export function Composer(props: ComposerProps) {
   };
 
   const permIcon =
-    permissionMode === "plan" ? (
+    effectiveDisplayPerm === "plan" ? (
       <Shield className="h-3.5 w-3.5 text-[var(--accent)]" />
-    ) : permissionMode === "full" ? (
+    ) : effectiveDisplayPerm === "full" ? (
       <ShieldOff className="h-3.5 w-3.5 text-[var(--status-warn)]" />
     ) : (
       <ShieldCheck className="h-3.5 w-3.5 text-[var(--status-ok)]" />
@@ -487,7 +508,12 @@ export function Composer(props: ComposerProps) {
           </div>
         )}
 
-        {/* Composer Card (supports Drag & Drop file/image upload) */}
+        {/* Composer Card (supports Drag & Drop file/image upload + Expert Mode flowing aurora rim) */}
+        <div
+          data-testid="composer-shell"
+          data-expert-mode={expertModeEnabled ? "true" : "false"}
+          className={expertModeEnabled && !isDragOver ? "euler-expert-composer" : ""}
+        >
         <div
           onDragOver={(e) => {
             e.preventDefault();
@@ -510,13 +536,15 @@ export function Composer(props: ComposerProps) {
               void onAttachPaths(paths);
             }
           }}
-          className={`relative rounded-[14px] border bg-[var(--bg-surface)] ${
+          className={`relative rounded-[14px] bg-[var(--bg-surface)] ${
             isDragOver
-              ? "border-[var(--accent)] bg-[var(--accent-soft)]"
-              : "border-[var(--border-default)] focus-within:border-[var(--border-strong)]"
+              ? "border border-[var(--accent)] bg-[var(--accent-soft)]"
+              : expertModeEnabled
+                ? "border border-transparent"
+                : "border border-[var(--border-default)] focus-within:border-[var(--border-strong)]"
           }`}
           style={{
-            boxShadow: "var(--shadow-composer)",
+            boxShadow: expertModeEnabled ? undefined : "var(--shadow-composer)",
             transition: "border-color 160ms var(--ease-out), background-color 160ms var(--ease-out)",
           }}
         >
@@ -525,7 +553,7 @@ export function Composer(props: ComposerProps) {
               松开即可添加文件或图片附件
             </div>
           )}
-          {permissionMode === "plan" && (
+          {!expertModeEnabled && permissionMode === "plan" && (
             <div
               data-testid="plan-mode-banner"
               className="flex flex-wrap items-center justify-between gap-2 rounded-t-[13px] border-b border-[var(--border-subtle)] bg-[var(--accent-soft)] px-3.5 py-1.5 text-[12px] text-[var(--accent)]"
@@ -643,7 +671,9 @@ export function Composer(props: ComposerProps) {
                 ? streamingBehavior === "steer"
                   ? "输入内容直接引导…"
                   : "输入内容加入排队…"
-                : "输入消息…（$ 技能，/ 命令）"
+                : expertModeEnabled
+                  ? "描述复杂任务或问题，将自动规划并多路径并行交付…（$ 技能，/ 命令）"
+                  : "输入消息…（$ 技能，/ 命令）"
             }
             rows={1}
             className="w-full resize-none border-0 bg-transparent px-4 pt-3.5 pb-2 text-[14px] leading-relaxed text-[var(--text-primary)] placeholder:text-[var(--text-faint)] focus:outline-none"
@@ -693,7 +723,7 @@ export function Composer(props: ComposerProps) {
                     <div className="px-3 py-1 text-[12px] font-medium text-[var(--text-muted)]">
                       常用命令
                     </div>
-                    {QUICK_COMMANDS.map((item) => (
+                    {visibleQuickCommands.map((item) => (
                       <button
                         key={item.command}
                         type="button"
@@ -884,7 +914,13 @@ export function Composer(props: ComposerProps) {
               <div className="relative">
                 <button
                   type="button"
+                  data-testid="composer-permission-trigger"
                   onClick={() => setOpenMenu(openMenu === "permission" ? null : "permission")}
+                  title={
+                    expertModeEnabled
+                      ? "规划阶段自动只读，确认方案后按此权限执行"
+                      : undefined
+                  }
                   className="inline-flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-[13px] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
                   style={{ transition: "background-color 150ms var(--ease-out), color 150ms var(--ease-out)" }}
                 >
@@ -895,11 +931,12 @@ export function Composer(props: ComposerProps) {
 
                 {openMenu === "permission" && (
                   <div
+                    data-testid="composer-permission-menu"
                     className="absolute bottom-10 right-0 z-50 w-[280px] rounded-[12px] border border-[var(--border-subtle)] bg-[var(--bg-popover)] p-1.5"
                     style={{ boxShadow: "var(--shadow-popover)" }}
                   >
-                    {PERMISSION_OPTIONS.map((opt) => {
-                      const active = opt.id === permissionMode;
+                    {visiblePermissionOptions.map((opt) => {
+                      const active = opt.id === effectiveDisplayPerm;
                       return (
                         <button
                           key={opt.id}
@@ -1001,6 +1038,7 @@ export function Composer(props: ComposerProps) {
               )}
             </div>
           </div>
+        </div>
         </div>
       </div>
     </div>

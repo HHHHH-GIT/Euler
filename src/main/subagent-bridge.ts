@@ -1,7 +1,7 @@
 import type {
   AttachmentItem, ChatContentBlock, ChatThinkingBlock, ChatToolCallBlock, HistoricalSubagentItem,
   HostPushEvent, SubagentBudgetSnapshot, SubagentFileArtifact, SubagentPreviewState, SubagentRecord,
-  SubagentRoleInfo, SubagentUsage, SubagentWireEvent,
+  SubagentRoleInfo, SubagentUsage, SubagentWireEvent, ThinkingLevel,
 } from "@shared/ipc";
 import type { EventBus } from "./pi-loader";
 
@@ -32,11 +32,29 @@ type BudgetUpdate = {
   maxConcurrent?: number;
   maxAutoRenewals?: number;
 };
+export interface BridgeSpawnRequest {
+  role: string;
+  task: string;
+  name?: string;
+  async?: boolean;
+  context?: "fresh" | "fork";
+  sandbox?: "read-only" | "workspace-write";
+  worktree?: boolean;
+  worktreeBaseRef?: string;
+  model?: string;
+  thinking?: ThinkingLevel;
+  cwd?: string;
+  maxTurns?: number;
+  tokenBudget?: number;
+  silentMailbox?: boolean;
+}
+
 type ControlRequest =
   | { action: "list" }
   | { action: "history"; cwd?: string; limit?: number }
   | { action: "adopt"; agentId: string; sessionTag?: string }
   | { action: "stop"; agentId: string; cleanupWorktree?: boolean }
+  | { action: "spawn"; request: BridgeSpawnRequest }
   | {
     action: "send";
     agentId: string;
@@ -82,6 +100,7 @@ export class SubagentBridge {
   private agents = new Map<string, SubagentPreviewState>();
   private readonly deltas = new Map<string, DeltaEvent>();
   private readonly pending = new Set<(result: ControlResult) => void>();
+  private readonly runEndWaiters = new Map<string, Set<(record: SubagentRecord) => void>>();
   private readonly onStream: () => void;
   private deltaTimer?: NodeJS.Timeout;
 
@@ -194,6 +213,55 @@ export class SubagentBridge {
     const state = this.updateRecord(result.record, result.timeline);
     this.emit({ type: "snapshot", agents: this.snapshot() });
     return { ok: true, agent: structuredClone(state) };
+  }
+
+  async spawnSubagent(request: BridgeSpawnRequest): Promise<{ ok: boolean; record?: SubagentRecord; error?: string }> {
+    const { ok, record, error } = await this.control({ action: "spawn", request: { ...request, async: true } });
+    if (record) this.updateRecord(record);
+    return { ok, record, error };
+  }
+
+  getSubagentRecord(agentId: string): SubagentRecord | undefined {
+    const state = this.agents.get(agentId);
+    return state ? structuredClone(state.record) : undefined;
+  }
+
+  waitForSubagentRunEnd(agentId: string, signal?: AbortSignal): Promise<SubagentRecord> {
+    const existing = this.agents.get(agentId)?.record;
+    if (existing && existing.status !== "running" && existing.status !== "queued") {
+      return Promise.resolve(structuredClone(existing));
+    }
+    return new Promise((resolve, reject) => {
+      const cleanup = () => {
+        const set = this.runEndWaiters.get(agentId);
+        if (set) {
+          set.delete(onEnd);
+          if (set.size === 0) this.runEndWaiters.delete(agentId);
+        }
+        signal?.removeEventListener("abort", onAbort);
+      };
+      const onEnd = (record: SubagentRecord) => {
+        cleanup();
+        resolve(structuredClone(record));
+      };
+      const onAbort = () => {
+        cleanup();
+        reject(new Error("Aborted while waiting for subagent."));
+      };
+      let set = this.runEndWaiters.get(agentId);
+      if (!set) {
+        set = new Set();
+        this.runEndWaiters.set(agentId, set);
+      }
+      set.add(onEnd);
+      if (signal) {
+        if (signal.aborted) {
+          onAbort();
+          return;
+        }
+        signal.addEventListener("abort", onAbort, { once: true });
+      }
+    });
   }
 
   async stopSubagent(agentId: string, cleanupWorktree?: boolean) {
@@ -314,6 +382,11 @@ export class SubagentBridge {
       if (wire.type === "run_end") {
         finishThinking(state, timestamp);
         state.lastActivity = wire.record.lastError || latestLine(wire.record.lastSummary) || wire.record.status;
+        const waiters = this.runEndWaiters.get(wire.agentId);
+        if (waiters) {
+          this.runEndWaiters.delete(wire.agentId);
+          for (const done of waiters) done(state.record);
+        }
       }
       this.emit(wire.type === "run_end" ? { ...wire, record: structuredClone(state.record) } : { ...wire, record: structuredClone(state.record) });
       return;

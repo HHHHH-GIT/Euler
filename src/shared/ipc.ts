@@ -488,6 +488,7 @@ export interface SettingsSnapshot {
   theme: ThemeMode;
   defaultPermissionMode: PermissionMode;
   defaultStreamingBehavior: StreamingBehavior;
+  expertMode: ExpertModeConfig;
   storagePaths: {
     agentDir: string;
     sessionsDir: string;
@@ -546,6 +547,114 @@ export interface PlanProposal {
   createdAt: number;
   status: "pending" | "approved" | "dismissed";
   targetExecutionMode: ExecutionPermissionMode;
+}
+
+export type ExpertVerificationMode = "command_and_review" | "command_only" | "review_only";
+
+export type ExpertTier = "light" | "expert";
+
+export interface ExpertModelRoute {
+  provider: string;
+  modelId: string;
+  thinkingLevel?: ThinkingLevel;
+}
+
+export interface ExpertModeConfig {
+  enabled: boolean;
+  lightRoute: ExpertModelRoute | null;
+  expertRoute: ExpertModelRoute | null;
+  maxRejections: number;
+  autoEscalateSuffix: boolean;
+  maxConcurrentPaths: number;
+  gitWorktreeIsolation: boolean;
+  autoCleanupWorktrees: boolean;
+  verificationMode: ExpertVerificationMode;
+  reducedMotion: boolean;
+}
+
+export type ExpertTaskStatus =
+  | "pending"
+  | "ready"
+  | "running"
+  | "verifying"
+  | "retrying"
+  | "completed"
+  | "failed"
+  | "blocked"
+  | "cancelled";
+
+export type ExpertPathStatus = "pending" | "running" | "escalated" | "completed" | "failed" | "cancelled";
+
+export interface ExpertPlanPath {
+  id: string;
+  name: string;
+  tier: ExpertTier;
+  effectiveTier: ExpertTier;
+  colorIndex: number;
+  forkFromTaskId?: string;
+  isJoin?: boolean;
+  escalated?: boolean;
+  escalatedAtTaskId?: string;
+  activeAgentId?: string;
+  recoveryAgentId?: string;
+  worktreePath?: string;
+  worktreeBranch?: string;
+  status: ExpertPathStatus;
+  resolvedModelLabel?: string;
+}
+
+export interface ExpertPlanTask {
+  id: string;
+  orderIndex: number;
+  title: string;
+  description: string;
+  pathId: string;
+  deps: string[];
+  ownedPaths: string[];
+  acceptanceCommand?: string;
+  acceptanceCriteria?: string;
+  status: ExpertTaskStatus;
+  rejections: number;
+  maxRejections: number;
+  escalated: boolean;
+  checkpointRef?: string;
+  agentId?: string;
+  verificationSummary?: string;
+  lastError?: string;
+  startedAt?: number;
+  endedAt?: number;
+}
+
+export type ExpertRunStatus =
+  | "pending_approval"
+  | "running"
+  | "completed"
+  | "failed"
+  | "paused"
+  | "cancelled";
+
+export interface ExpertRunState {
+  runId: string;
+  sessionId: string;
+  planId: string;
+  title: string;
+  summary: string;
+  markdown: string;
+  filePath: string;
+  fileName: string;
+  executionMode: ExecutionPermissionMode;
+  status: ExpertRunStatus;
+  isolationMode: "git_worktree" | "shared_parallel" | "serial_fallback";
+  fallbackReason?: string;
+  paths: ExpertPlanPath[];
+  tasks: ExpertPlanTask[];
+  createdAt: number;
+  startedAt?: number;
+  completedAt?: number;
+  totalWeightedTokens: number;
+  totalCostUsd: number;
+  finalSummary?: string;
+  lastError?: string;
 }
 
 export interface MemoryConfigDto {
@@ -630,6 +739,8 @@ export interface AppBootstrapState {
   pendingApprovals: PermissionApprovalRequest[];
   pendingQuestions: UserQuestionRequest[];
   pendingPlan: PlanProposal | null;
+  expertMode: ExpertModeConfig;
+  expertRuns: ExpertRunState[];
   piVersion: string;
   onboardingCompleted: boolean;
 }
@@ -652,6 +763,9 @@ export type HostPushEvent =
   | { type: "question_requested"; request: UserQuestionRequest }
   | { type: "question_resolved"; requestId: string }
   | { type: "plan_updated"; plan: PlanProposal | null; planReturnMode?: ExecutionPermissionMode }
+  | { type: "expert_mode_changed"; config: ExpertModeConfig }
+  | { type: "expert_run_updated"; run: ExpertRunState }
+  | { type: "expert_runs_replace"; runs: ExpertRunState[] }
   | { type: "memory_status_updated"; status: MemoryPipelineStatus }
   | { type: "subagent_event"; event: SubagentWireEvent }
   | { type: "auth_login_event"; event: AuthLoginPushEvent }
@@ -819,6 +933,22 @@ export interface EulerApi {
   resolveQuestion: (requestId: string, submission: UserQuestionSubmission) => Promise<void>;
   executePlan: (planId: string) => Promise<{ ok: boolean; error?: string; permissionMode?: PermissionMode }>;
   dismissPlan: (planId: string, exitPlanMode?: boolean) => Promise<{ ok: boolean; permissionMode?: PermissionMode }>;
+  // Expert Mode (HPD Multi-Agent Orchestration)
+  setExpertModeEnabled: (enabled: boolean) => Promise<ExpertModeConfig>;
+  updateExpertModeConfig: (patch: Partial<ExpertModeConfig>) => Promise<ExpertModeConfig>;
+  updateExpertPlanPathTier: (
+    runId: string,
+    pathId: string,
+    tier: ExpertTier,
+  ) => Promise<{ ok: boolean; run?: ExpertRunState; error?: string }>;
+  executeExpertRun: (runId: string) => Promise<{ ok: boolean; error?: string }>;
+  cancelExpertRun: (runId: string) => Promise<{ ok: boolean; error?: string }>;
+  retryExpertTask: (
+    runId: string,
+    taskId: string,
+    escalateToExpert?: boolean,
+  ) => Promise<{ ok: boolean; error?: string }>;
+  dismissExpertRun: (runId: string) => Promise<{ ok: boolean }>;
   refreshContext: () => Promise<ContextWindowSnapshot>;
   compactNow: () => Promise<{ ok: boolean; error?: string }>;
   // Tree & Fork
