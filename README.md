@@ -1,10 +1,12 @@
-# <img src="docs/images/euler-logo.svg" width="32" height="32" alt=""> Euler
+# <img src="docs/images/euler-logo.svg" width="28" height="28" alt=""> Euler <i>e</i><sup><i>iπ</i></sup> + 1 = 0
 
-**Windows 上的开源多智能体编程工作台**，内置 [Pi](https://github.com/earendil-works/pi) 编程引擎。
+**Windows 开源多智能体编程工作台**
 
-打开项目，在对话里描述需求，在右侧核对代码差异和测试结果。小改动可以直接交给 Euler。遇到横跨页面、接口和数据库的需求，可以先审计划，再让多个智能体分工开发和验收。
+在这条欧拉恒等式里，*e* 代表 Euler，*π* 对应内置的 [Pi](https://github.com/earendil-works/pi) 引擎，*i* 呼应 `for i` 和智能体的迭代循环，0 和 1 代表二进制。
 
-**[下载 Windows 版](https://github.com/HHHHH-GIT/Euler/releases/latest/download/Euler-Setup.exe)** · [使用指南](docs/guide.md) · [从源码运行](#从源码运行)
+打开项目，在对话里描述需求，在右侧核对代码差异和测试结果。遇到横跨页面、接口和数据库的需求，可以先审计划，再让多个智能体分工开发和验收。
+
+**[下载安装包](https://github.com/HHHHH-GIT/Euler/releases/latest/download/Euler-Setup.exe)** · [使用指南](docs/guide.md) · [从源码运行](#从源码运行)
 
 <p>
   <picture>
