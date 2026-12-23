@@ -122,6 +122,8 @@ export function createChildGuardExtension(options: {
 	onBudgetCheck: () => { exceeded: boolean; reason?: string };
 	getRunBudgetNudge?: () => string | null;
 	isSoftHandoffActive?: () => boolean;
+	isWaitingForReply?: () => boolean;
+  writeScope?:()=>string[]|undefined;
 }): InlineExtension {
 	return {
 		name: `hybrid-child-guard-${options.agentId}`,
@@ -161,6 +163,9 @@ export function createChildGuardExtension(options: {
 			});
 
 			pi.on("tool_call", (event) => {
+				if (options.isWaitingForReply?.()) {
+					return { block: true, reason: "问题已记录，当前步骤已暂停。请立即结束本轮，等待调度器明确回复。" };
+				}
 				const budget = options.onBudgetCheck();
 				if (budget.exceeded) return { block: true, terminate: true, reason: budget.reason };
 
@@ -176,7 +181,17 @@ export function createChildGuardExtension(options: {
 				if (MUTATING_TOOLS.has(toolName)) {
 					const check = evaluateMutationPath(String(input.path ?? ""), options.workspaceRoot, options.sandbox);
 					if (!check.allowed) return { block: true, reason: check.reason };
-					input.path = check.path;
+					const scope=options.writeScope?.();
+          if (scope?.length && check.path) {
+            const rel=path.relative(physicalPath(options.workspaceRoot),check.path).replaceAll("\\","/");
+            if (!scope.some(raw=>{
+              const name=raw.replaceAll("\\","/").replace(/^\.\//,"").replace(/\/+$/,"");
+              if (name===".") return true;
+              if (/[*?[]/.test(name)) return path.matchesGlob(rel,name);
+              return rel===name || rel.startsWith(name+"/");
+            })) return {block:true,reason:"写入位置超出本次派发的文件范围。请向协调员说明缺口。"};
+          }
+          input.path = check.path;
 				}
 				if (SHELL_TOOLS.has(toolName)) {
 					const check = evaluateShellCommand(String(input.command ?? ""), options.sandbox, toolName);
@@ -193,6 +208,11 @@ export function createChildGuardExtension(options: {
 				parameters: Type.Object({
 					kind: Type.Unsafe<SupervisorNote["kind"]>(StringEnum(["question", "blocker", "progress"] as const)),
 					message: Type.String({ minLength: 1 }),
+					category: Type.Optional(Type.Unsafe<NonNullable<SupervisorNote["category"]>>(StringEnum(["technical", "contract", "dependency", "stage", "decision", "permission"] as const))),
+					ownerTaskId: Type.Optional(Type.String({ maxLength: 120 })),
+					checkId: Type.Optional(Type.String({ maxLength: 120 })),
+					location: Type.Optional(Type.String({ maxLength: 500 })),
+					evidence: Type.Optional(Type.String({ maxLength: 2000 })),
 				}),
 				async execute(_toolCallId, params) {
 					const note: SupervisorNote = { timestamp: new Date().toISOString(), ...params };

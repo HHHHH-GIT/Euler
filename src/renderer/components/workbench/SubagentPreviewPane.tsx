@@ -1,3 +1,5 @@
+import {ExpertExecution,executions} from "./ExpertExecution";
+import { Fold, useReadingPosition } from "../Reading";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowUp,
@@ -46,10 +48,12 @@ import { useMediaActions } from "../MediaViewerContext";
 import { SelectDropdown, type SelectOption } from "../ui/Controls";
 
 export interface SubagentPreviewPaneProps {
+  sessionId: string;
   activeWorkspace?: string;
   subagents: SubagentPreviewState[];
   selectedAgentId: string | null;
-  onSelectAgent: (agentId: string) => void;
+  locator?:import("@shared/ipc").ExpertLocator; runs?:import("@shared/ipc").ExpertRunState[];
+  onSelectAgent: (agentId: string, locator?:import("@shared/ipc").ExpertLocator) => void;
   onStopAgent: (agentId: string, cleanupWorktree?: boolean) => Promise<void>;
   onSendToAgent: (
     agentId: string,
@@ -113,6 +117,7 @@ function fileTypeBadge(ext: string): { label: string; color: string } {
 }
 
 function senderBadgeLabel(block: ChatUserPromptBlock): string {
+  if (block.sender === "scheduler") return block.delivery === "initial" ? "任务派发" : "调度器续跑";
   if (block.delivery === "initial") return "主代理派发";
   if (block.sender === "parent") return block.delivery === "steer" ? "主代理引导" : "主代理追加";
   return block.delivery === "steer" ? "实时引导" : "用户追加";
@@ -150,7 +155,8 @@ function SubagentContextRing({
   const currentCtx =
     u.lastContextTokens && u.lastContextTokens > 0
       ? u.lastContextTokens
-      : Math.min(contextLimit, u.inputTokens + u.cacheReadTokens + u.cacheWriteTokens);
+      : 0;
+  if(!currentCtx || !contextLimit) return <span title="缺少上下文快照">上下文未知</span>;
   const limit = Math.max(1, contextLimit);
   const pct = Math.max(0, Math.min(100, (currentCtx / limit) * 100));
   const displayPct = Math.round(pct);
@@ -342,18 +348,36 @@ function ColoredDiffView({ diffText }: { diffText: string }) {
 }
 
 export function SubagentPreviewPane({
+  sessionId,
   activeWorkspace,
   subagents,
   selectedAgentId,
+  locator, runs,
   onSelectAgent,
   onStopAgent,
   onSendToAgent,
   onInspectWorktreeDiff,
-  defaultContextWindow = 524288,
+  defaultContextWindow,
 }: SubagentPreviewPaneProps) {
   const { openImageLightbox } = useMediaActions();
-  const selected = subagents.find((agent) => agent.record.id === selectedAgentId) || subagents[0] || null;
+  const chosen=subagents.find(a=>a.record.id===selectedAgentId);
+  if (!locator && selectedAgentId) {
+    const found=runs?.filter(r=>r.sessionId===sessionId).flatMap(executions)
+      .findLast(e=>e.loc.agentId===selectedAgentId && (!chosen?.record.executionId || e.loc.executionId===chosen.record.executionId));
+    locator=found?.loc;
+    if (!locator) {
+      const owner=runs?.find(r=>r.sessionId===sessionId && [...r.tasks,r.finalTask].some(t=>t?.reviewerId===selectedAgentId));
+      const task=owner && [...owner.tasks,owner.finalTask].find(t=>t?.reviewerId===selectedAgentId);
+      if (owner && task) locator={sessionId,runId:owner.runId,pathId:task.pathId,taskId:task.id,
+        role:task.id==="@final"?"总验收":"验收",attemptId:task.attemptId??"",agentId:selectedAgentId,executionId:chosen?.record.executionId??""};
+    }
+  }
+  const run=runs?.find(r=>r.sessionId===sessionId&&r.runId===locator?.runId);
+  const exact=run&&locator;
+  const entries=run?executions(run):[];
+  const selected = chosen ?? (exact?undefined:subagents[0]);
   const record = selected?.record;
+  const segment=entries.find(e=>e.loc.executionId===exact?.executionId)?.task.dispatches?.find(d=>d.executionId===exact?.executionId);
   const running = record?.status === "running" || record?.status === "queued";
 
   const [mode, setMode] = useState<ViewMode>("stream");
@@ -440,7 +464,7 @@ export function SubagentPreviewPane({
     setInspectionError("");
     setSelectedArtifact(null);
     setArtifactPreviewMaximized(false);
-  }, [selectedAgentId]);
+  }, [selectedAgentId,locator?.executionId]);
 
   useEffect(() => {
     const el = textareaRef.current;
@@ -449,11 +473,9 @@ export function SubagentPreviewPane({
     el.style.height = `${Math.min(160, Math.max(40, el.scrollHeight))}px`;
   }, [message]);
 
-  useEffect(() => {
-    if (mode === "stream" && streamRef.current) {
-      streamRef.current.scrollTo({ top: streamRef.current.scrollHeight, behavior: "smooth" });
-    }
-  }, [selected?.blocks, selected?.lastActivity, mode]);
+  const follow = useRef(true);
+  const panelKey = exact?[sessionId,exact.runId,exact.agentId,exact.taskId,exact.executionId].join(":"):`${sessionId}:agent:${record?.id}`;
+  const reading = useReadingPosition(mode === "stream" && (record||exact) ? panelKey : "",streamRef,follow);
 
   const loadFiles = async () => {
     if (!record) return;
@@ -750,6 +772,22 @@ export function SubagentPreviewPane({
     </div>
   );
 
+  const selector=<SelectDropdown testId="subagent-selector" size="sm"
+    value={exact?.executionId||record?.id||""} searchable={true} searchPlaceholder="搜索任务、验收或历史…"
+    options={[
+      ...entries.sort((a,b)=>Number(b.loc.pathId===exact?.pathId)-Number(a.loc.pathId===exact?.pathId)).map(({loc,label})=>({
+        value:loc.executionId,label,description:loc.pathId===exact?.pathId?"本次路径":"相关执行与验收"})),
+      ...subagents.map(({record:item})=>({value:item.id,label:item.name,description:item.role+" · "+runnerDisplayLabel(item.runner),dotClass:subagentStatusDot(item.status)})),
+      {value:"@history",label:"其他历史记录"}
+    ]}
+    onChange={value=>{
+      if(value==="@history") return toggleHistoryPanel();
+      const loc=entries.find(e=>e.loc.executionId===value)?.loc;
+      onSelectAgent(loc?.agentId??value,loc);
+    }}/>;
+  const execution=exact&&run?<ExpertExecution key={panelKey} run={run} loc={exact} agent={selected} panelKey={panelKey}/>:null;
+  if (execution&&!selected) return <div className="flex h-full w-full flex-col p-3">{selector}
+    {historyOpen&&renderHistoryDrawer()}{reading.away&&<button className="reading-jump" onClick={reading.jump}>回到最新</button>}<div ref={streamRef} className="min-h-0 overflow-auto">{execution}</div></div>;
   if (!subagents.length) {
     return (
       <div className="flex h-full w-full min-h-0 min-w-0 flex-1 flex-col bg-[var(--bg-canvas)]">
@@ -776,12 +814,13 @@ export function SubagentPreviewPane({
     if (!canSend) return;
     const text = message.trim();
     const toSend = attachments;
+    reading.jump();
     setMessage("");
     setAttachments([]);
     await onSendToAgent(record.id, text, running ? delivery : "followUp", toSend.length ? toSend : undefined);
   };
 
-  const totalInputAll = record.usage.inputTokens + record.usage.cacheReadTokens;
+  const totalInputAll = (record.usage.inputTokens??0) + (record.usage.cacheReadTokens??0);
   const cacheHitPct = totalInputAll > 0 ? Math.round((record.usage.cacheReadTokens / totalInputAll) * 100) : null;
   const costLabel =
     record.usage.costUsd > 0
@@ -796,39 +835,9 @@ export function SubagentPreviewPane({
           <div className="w-full shrink-0 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-2.5">
             <div className="flex w-full min-w-0 items-center gap-2">
               <div className="min-w-0 flex-1">
-                <SelectDropdown
-                  testId="subagent-selector"
-                  size="sm"
-                  value={record.id}
-                  searchable={subagents.length > 5}
-                  searchPlaceholder="搜索子代理…"
-                  options={subagents.map(({ record: item }) => ({
-                    value: item.id,
-                    label: item.name,
-                    description: `${item.role} · ${runnerDisplayLabel(item.runner)} · ${item.turns} 轮 · ${formatTokens(item.usage.totalTokens)} Token`,
-                    dotClass: subagentStatusDot(item.status),
-                    ...subagentStatusBadge(item),
-                    keywords: `${item.name} ${item.role} ${item.runner}`,
-                  }))}
-                  onChange={onSelectAgent}
-                  triggerClassName="bg-[var(--bg-canvas)]"
-                />
+                {selector}
               </div>
-              <button
-                type="button"
-                onClick={toggleHistoryPanel}
-                title="历史子代理"
-                className={`inline-flex h-8 shrink-0 items-center gap-1 rounded-[8px] border px-2.5 text-[12px] ${
-                  historyOpen
-                    ? "border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)] font-medium"
-                    : "border-[var(--border-default)] bg-[var(--bg-canvas)] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
-                }`}
-                style={{ transition: "background-color 140ms var(--ease-out)" }}
-              >
-                <History className="h-3.5 w-3.5" />
-                <span>历史</span>
-              </button>
-              {!running && record.worktreePath && (
+              {!exact && !running && record.worktreePath && (
                 <button
                   type="button"
                   onClick={() => void onStopAgent(record.id, true)}
@@ -841,12 +850,11 @@ export function SubagentPreviewPane({
             </div>
 
             <div className="mt-2 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[12px] text-[var(--text-muted)]">
-              <span className="max-w-[160px] truncate font-mono-code text-[var(--text-secondary)]" title={record.modelLabel}>
+              <span className="max-w-[160px] truncate font-mono-code text-[var(--text-secondary)]" title={segment?.route??record.modelLabel}>
                 {record.modelLabel || runnerDisplayLabel(record.runner)}
               </span>
-              <span className="tabular-nums">{elapsed}</span>
-              <span className="tabular-nums">{record.turns} 轮</span>
-              <span className="tabular-nums">{formatTokens(record.usage.totalTokens)} Token</span>
+              <span className="tabular-nums">{segment?.endedAt?formatDurationMs(segment.endedAt-segment.startedAt):elapsed}</span>
+
               {cacheHitPct !== null && (
                 <span
                   className={`tabular-nums ${
@@ -857,26 +865,7 @@ export function SubagentPreviewPane({
                   缓存 {cacheHitPct}%
                 </span>
               )}
-              {costLabel && <span className="tabular-nums">{costLabel}</span>}
-              {record.runBudget && record.runBudget.limit > 0 && (
-                <span
-                  className={`rounded px-1.5 py-0 text-[11px] tabular-nums ${
-                    record.status === "budget_paused" || record.runBudget.remainingPct <= 15
-                      ? "bg-[var(--status-warn-soft)] text-[var(--status-warn)] font-medium"
-                      : "bg-[var(--bg-subtle)] text-[var(--text-secondary)]"
-                  }`}
-                  title={`已用 ${formatExactTokens(record.runBudget.used)} / ${formatExactTokens(record.runBudget.limit)} Token`}
-                >
-                  {record.status === "budget_paused"
-                    ? "额度暂停"
-                    : `剩余 ${record.runBudget.remainingPct}%`}
-                </span>
-              )}
-              {record.restoredFromHistory && !running && (
-                <span className="rounded bg-[var(--bg-subtle)] px-1.5 py-0 text-[11px] text-[var(--text-muted)]">
-                  历史记录
-                </span>
-              )}
+              <details><summary>用量</summary>{record.turns} 轮 · {formatTokens(record.usage.totalTokens)} Token · {costLabel??"费用未知"}</details>
             </div>
           </div>
 
@@ -933,14 +922,17 @@ export function SubagentPreviewPane({
 
       {/* Body */}
       {mode === "stream" ? (
-        <div
-          ref={streamRef}
+        <div className="relative flex flex-col min-h-0 flex-1">
+        {reading.away && <button className="reading-jump" onClick={reading.jump}>↓ 回到最新</button>}
+        <div key={record.id} ref={streamRef}
           className="min-h-0 min-w-0 w-full flex-1 overflow-y-auto overflow-x-hidden px-4 py-4"
         >
           <div className="space-y-5 min-w-0">
+            {execution??<>
             {timelineItems.map((item, idx) => {
               if (item.kind === "user") {
                 const u = item.block;
+                if (u.delivery === "initial" || u.sender==="scheduler") return <Fold key={u.id} id={`${panelKey}:${u.id}`} title="任务说明"><MarkdownView content={u.text}/></Fold>;
                 return (
                   <div key={u.id} className="flex flex-col items-end gap-1">
                     <span className="px-1 text-[11.5px] text-[var(--text-faint)]">
@@ -968,21 +960,27 @@ export function SubagentPreviewPane({
 
               const isLast = idx === timelineItems.length - 1;
               const isLive = Boolean(isLast && running);
+              const lastBlock = item.blocks.at(-1);
+              const report = !isLive && lastBlock?.kind === "text" && record.status==="completed" ? lastBlock.text : undefined;
               const syntheticMessage: ChatMessage = {
                 id: item.id,
                 role: "assistant",
                 timestamp: record.updatedAt,
-                blocks: item.blocks,
+                blocks: report ? item.blocks.slice(0,-1) : item.blocks,
                 isStreaming: isLive,
                 isFinalReport: !isLive,
               };
-              return (
+              const body = (
                 <AssistantTurnView
                   key={item.id}
                   messages={[syntheticMessage]}
                   baseCwd={selected?.record.cwd || activeWorkspace}
                 />
               );
+              return isLive ? body : <React.Fragment key={item.id}>
+                {!!syntheticMessage.blocks?.length && <Fold id={`${panelKey}:${item.id}`} title="执行过程">{body}</Fold>}
+                {report && <MarkdownView content={report}/>}
+              </React.Fragment>;
             })}
 
             {running && timelineItems[timelineItems.length - 1]?.kind === "user" && (
@@ -994,21 +992,17 @@ export function SubagentPreviewPane({
 
             {record.supervisorNotes.length > 0 && (
               <div className="mt-3 min-w-0 border-t border-[var(--border-subtle)] pt-3">
-                <div className="mb-1.5 text-[12.5px] font-medium text-[var(--text-muted)]">子代理汇报</div>
-                <div className="space-y-1.5">
-                  {record.supervisorNotes.map((note, index) => (
-                    <div
-                      key={`${note.timestamp}-${index}`}
-                      className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-3 py-2 text-[12.5px] text-[var(--text-secondary)] break-words"
-                    >
-                      {note.message}
-                    </div>
-                  ))}
-                </div>
+                <Fold id={`${panelKey}:notes`} title={`子代理汇报 · ${record.supervisorNotes.length}`}>
+                  {record.supervisorNotes.map(note => {
+                    const key = `${panelKey}:note:${note.timestamp}:${Array.from(note.message).reduce((n,c) => (n*31+c.charCodeAt(0))|0,0)}`;
+                    return <Fold key={key} id={key} title={note.message.replace(/\s+/g," ").slice(0,80)}><MarkdownView content={note.message}/></Fold>;
+                  })}
+                </Fold>
               </div>
             )}
 
-            {record.status === "budget_paused" && (
+            </>}
+            {!exact&&record.status === "budget_paused" && (
               <div className="flex items-start gap-2 rounded-lg border border-[var(--status-warn)] bg-[var(--status-warn-soft)] px-3 py-2.5 text-[12.5px] leading-relaxed text-[var(--text-primary)]">
                 <PauseCircle className="mt-0.5 h-4 w-4 shrink-0 text-[var(--status-warn)]" />
                 <div className="min-w-0 flex-1">
@@ -1020,13 +1014,13 @@ export function SubagentPreviewPane({
               </div>
             )}
 
-            {record.lastError && (
+            {!exact&&record.lastError && (
               <div className="rounded-lg border border-[var(--status-err)] bg-[var(--status-err-soft)] px-3 py-2 text-[13px] text-[var(--status-err)] break-words">
                 {record.lastError}
               </div>
             )}
           </div>
-        </div>
+        </div></div>
       ) : mode === "artifact" ? (
         <div className="flex min-h-0 min-w-0 w-full flex-1 flex-col overflow-hidden bg-[var(--bg-canvas)]">
           {inspectionError && (
@@ -1331,7 +1325,7 @@ export function SubagentPreviewPane({
       )}
 
       {/* Unified Floating Composer Card (matching Center Composer: + Upload, Context Ring, Send/Stop ONLY) */}
-      <div className="shrink-0 px-3 pb-3 pt-1.5 bg-[var(--bg-canvas)]">
+      {!exact&&<div className="shrink-0 px-3 pb-3 pt-1.5 bg-[var(--bg-canvas)]">
         <div
           onDragOver={(e) => {
             e.preventDefault();
@@ -1469,7 +1463,7 @@ export function SubagentPreviewPane({
 
             {/* Right: Context Window Ring + Send / Stop button */}
             <div className="flex items-center gap-1.5 shrink-0">
-              <SubagentContextRing record={record} contextLimit={defaultContextWindow} />
+              <SubagentContextRing record={record} contextLimit={record.contextLimit??0} />
               {running ? (
                 <button
                   type="button"
@@ -1497,7 +1491,7 @@ export function SubagentPreviewPane({
             </div>
           </div>
         </div>
-      </div>
+      </div>}
     </div>
   );
 }

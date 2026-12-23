@@ -1,10 +1,13 @@
 import { AsyncLocalStorage } from "node:async_hooks";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
+import { fileURLToPath } from "node:url";
 import { createReadStream, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { basename, dirname, extname, isAbsolute, join, relative, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { net, shell } from "electron";
+import { branchImages, guardRequestSize, imageContextExtension, installImageReadCache, MAX_IMAGE_BYTES, uniqueImageBytes } from "../../packages/pi-hybrid-subagents/extensions/hybrid-subagents/image-context";
+import { CodexLimits, codexProvider, codexSpeedExtension, hasFast, isOfficialSubscription, isSubscriptionProvider, PublicSubscriptionLimits, publicProvider } from "./codex-subscription";
 import type {
   AppBootstrapState, AttachmentItem, AuthLoginPushEvent, ChatCompactionMeta, ChatContentBlock, ChatMemoryCitation,
   ChatMessage, ChatSubagentMailboxMeta, ChatToolCallBlock, ChatToolImage, ContextWindowSnapshot, CustomRelayProviderDto,
@@ -18,6 +21,7 @@ import type {
   AgentSession, AgentSessionEvent, AgentSessionRuntime, CreateAgentSessionRuntimeFactory,
   ExtensionUIContext, LoadedPi, PromptOptions, SessionEntry, SessionInfo, SessionTreeNode,
 } from "./pi-loader";
+import { createEulerSettings } from "./pi-loader";
 import { TurnCheckpointStore, type WorkspaceCheckpoint } from "./checkpoints";
 import { createHistoryTraceExtension } from "./history-trace-extension";
 import { createDesktopMemoryExtension } from "./memory-extension";
@@ -27,7 +31,9 @@ import { detectMigrationSources, scanMigrationSources } from "./migration/detect
 import { executeProgrammaticMigration } from "./migration/writer";
 import { createDesktopPermissionsExtension, isPathWithin, PermissionApprovals, physicalPath } from "./permissions";
 import { createExpertPlanExtension } from "./hpd/expert-plan-extension";
+import { localFile as hpdFile } from "./hpd/test-evidence";
 import { ExpertOrchestrator } from "./hpd/orchestrator";
+import { deliveryHeader, projectLocalDelivery } from "./hpd/delivery";
 import { createDesktopPlanExtension, permissionModeLabel, PlanManager } from "./plan-extension";
 import { createDesktopQuestionExtension, UserQuestionQueue } from "./question-extension";
 import { fetchRemoteModels } from "./remote-models";
@@ -422,7 +428,9 @@ interface SessionSlot {
   questions: UserQuestionQueue;
   plans: PlanManager;
   expert: ExpertOrchestrator;
+  expertEnabled: boolean;
   expertDeliveryTurn: boolean;
+  expertReplyTurn?: boolean;
   mode: PermissionMode;
   executionMode: ExecutionPermissionMode;
   liveIds: Map<string, string>;
@@ -430,6 +438,13 @@ interface SessionSlot {
   toolOwners: Map<string, string>;
   pendingCheckpoints: PendingCheckpointToken[];
   assistant?: ChatMessage;
+  stats?: Map<string,NonNullable<ChatMessage["requestStats"]>>;
+  requestStart?: number;
+  requestBytes?: number;
+  firstDelta?: number;
+  compactionStart?: number;
+  compactionMs?: number;
+  retries?: number;
   streaming: boolean;
   hasUnreadDone: boolean;
   lastActiveAt: number;
@@ -595,6 +610,8 @@ export class PiHost {
   private standbyTimer?: NodeJS.Timeout;
   private sessionsStatusTimer?: NodeJS.Timeout;
   private closing = false;
+  private readonly publicLimits = new PublicSubscriptionLimits();
+  private readonly codexLimits = new CodexLimits((url, init) => net.fetch(url, init));
 
   constructor(private readonly options: HostOptions) {
     this.thinkingTimingFile = join(options.store.userDataDir, "thinking-timings.json");
@@ -626,6 +643,7 @@ export class PiHost {
   }
 
   private enterPlanMode(slot: SessionSlot): void {
+    if (slot.expertEnabled) throw new Error("请先关闭当前会话的专家模式再进入普通规划模式。");
     if (slot.mode !== "plan") {
       slot.executionMode = slot.mode;
       slot.approvals.cancelPending();
@@ -799,8 +817,9 @@ export class PiHost {
   ): CreateAgentSessionRuntimeFactory {
     const { pi } = this.options.loaded;
     const permissionsExtension = createDesktopPermissionsExtension({
+      canReplyToWorker: () => expert.hasPendingSupervisorQuestion(),
       getMode: () => {
-        if (this.store.expertMode.enabled) return "plan";
+        if (getSlot()?.expertEnabled || expert.hasActiveRunningRun() || getSlot()?.expertDeliveryTurn || getSlot()?.expertReplyTurn) return "plan";
         return getSlot()?.mode ?? this.store.defaultPermissionMode;
       },
       approvals,
@@ -839,6 +858,7 @@ export class PiHost {
             });
             const stream = await session.agent.streamFunction(model, context, {
               cacheRetention: "none",
+              maxRetries: 0,
               maxTokens,
               signal,
             });
@@ -867,14 +887,15 @@ export class PiHost {
       fetcher: (url, init) => net.fetch(url, init),
     });
     const planExtension = createDesktopPlanExtension({
-      getMode: () => (this.store.expertMode.enabled ? "regular" : (getSlot()?.mode ?? this.store.defaultPermissionMode)),
+      getMode: () => (Boolean(getSlot()?.expertEnabled) ? "regular" : (getSlot()?.mode ?? this.store.defaultPermissionMode)),
       getExecutionMode: () => getSlot()?.executionMode ?? this.defaultExecutionMode(),
       getSessionId: () => getSlot()?.id ?? "session",
       plans,
     });
     const expertPlanExtension = createExpertPlanExtension({
-      isExpertModeEnabled: () => this.store.expertMode.enabled,
+      isExpertModeEnabled: () => Boolean(getSlot()?.expertEnabled),
       isDeliveryTurn: () => Boolean(getSlot()?.expertDeliveryTurn),
+      isReplyTurn: () => Boolean(getSlot()?.expertReplyTurn),
       getConfig: () => this.store.expertMode,
       getExecutionMode: () => getSlot()?.executionMode ?? this.defaultExecutionMode(),
       getSessionId: () => getSlot()?.id ?? "session",
@@ -896,6 +917,7 @@ export class PiHost {
         services = await pi.createAgentSessionServices({
           cwd,
           agentDir,
+          settingsManager: createEulerSettings(this.options.loaded, cwd, agentDir),
           ...(this.sharedModelRuntime ? { modelRuntime: this.sharedModelRuntime } : {}),
           resourceLoaderOptions: {
             eventBus: bus,
@@ -910,6 +932,8 @@ export class PiHost {
               } }),
               permissionsExtension,
               historyTraceExtension,
+              imageContextExtension(id => this.store.imagePins(id)),
+              codexSpeedExtension(provider => this.store.fastFor(provider), this.publicLimits),
               safeCompactionExtension,
               skillDisclosureExtension,
               questionExtension,
@@ -931,6 +955,13 @@ export class PiHost {
 
   private createSlotComponents(getSlot: () => SessionSlot | undefined) {
     const bus = this.pi.createEventBus();
+    bus.on("euler:codex-fast", (event) => {
+      const query = event as {provider?:string; modelId?: string; enable?: () => void};
+      if (!query?.provider || !this.store.fastFor(query.provider) || !query.modelId || typeof query.enable !== "function") return;
+      const runtime = getSlot()?.runtime.services.modelRuntime;
+      const model = runtime?.getModel(query.provider, query.modelId);
+      if (model && hasFast(model) && runtime?.isUsingSubscription(query.provider)) query.enable();
+    });
     const approvals = new PermissionApprovals((event) => {
       const slot = getSlot();
       if (!slot) return;
@@ -969,6 +1000,8 @@ export class PiHost {
       (event) => {
         const slot = getSlot();
         if (!slot) return;
+        if (event.type === "subagent_event" && event.event.type === "usage") slot.expert.usageEvent(event.event.agentId,event.event.usage);
+        if (event.type === "subagent_event" && event.event.type === "supervisor_note") slot.expert.supervisorNote(event.event.agentId,event.event.note);
         if (this.isForeground(slot)) {
           this.push(event);
           if (event.type === "subagent_event" && (event.event.type === "usage" || event.event.type === "run_end")) {
@@ -985,15 +1018,69 @@ export class PiHost {
       (modelLabel, usage) => this.enrichSubagentUsage(getSlot(), modelLabel, usage),
     );
     const expert = new ExpertOrchestrator(this.store.userDataDir, {
+      checkExpertSupport: version => bridge.checkExpertSupport(version),
+      inspectRoutes: config=>{
+        const runtime=getSlot()?.runtime;
+        if (!runtime) throw Error("当前会话尚未就绪");
+        const paths=runtime.session.resourceLoader.getExtensions().extensions.map(e=>e.path)
+          .filter(file=>/[\\/]pi-hybrid-subagents[\\/]/i.test(file));
+        if (paths.length!==1) throw Error("无法确认唯一的子代理扩展来源");
+        const available=runtime.services.modelRuntime.getAvailableSnapshot();
+        for(const route of [config.expertRoute,config.lightRoute,config.verificationMode==="command_only"?null:config.reviewerRoute]){
+          if(route&&!available.some(m=>m.id===route.modelId&&m.provider===route.provider)) throw Error("模型未就绪 "+route.provider+"/"+route.modelId);
+        }
+        return paths[0];
+      },
+      getBudget: () => bridge.getSubagentBudget(),
+      getAgent: id => bridge.getSubagentRecord(id),
+      getBuild: () => {
+        try {
+          return "V5 · " + createHash("sha256").update(readFileSync(fileURLToPath(import.meta.url))).digest("hex").slice(0, 12);
+        } catch { return "V5 · 构建标识不可用"; }
+      },
       getWorkspaceCwd: () => getSlot()?.cwd ?? this.store.activeWorkspace,
       getWorktreesBaseDir: () => worktreesDirectory(),
+      getExecutionMode: () => getSlot()?.executionMode ?? this.defaultExecutionMode(),
+      getMessageId: () => {
+        const slot = getSlot();
+        const msg = slot && this.messages(slot).filter(m => m.role === "user").at(-1);
+        return msg?.entryId ?? msg?.id;
+      },
+      authorizeCommand: async (command, signal, onDecision) => {
+        const result = await approvals.request(`expert:${command}`, { toolName: "验收命令", summary: command.slice(0,160), detail: command,
+          reason: "计划中的验证命令需要执行权限", riskLevel: "high" }, signal, onDecision);
+        return result !== "deny" && result !== "aborted";
+      },
       getConfig: () => this.store.expertMode,
       getActiveSessionModel: () => {
         const s = getSlot()?.runtime.session;
         if (!s?.model) return null;
         return { provider: s.model.provider, id: s.model.id, thinkingLevel: s.thinkingLevel };
       },
-      spawnWorker: async ({ role, name, task, cwd, sandbox, model, thinking, signal }) => {
+      readReview: record => {
+        if (!record.executionId) throw Error("子代理扩展未提供审查轮次，请核对扩展版本后重新验收。");
+        if (!record.resultRef) throw Error("审查代理未返回本轮原文路径，请核对扩展版本及写入权限后重新验收。");
+        if (basename(record.resultRef) !== `${record.executionId}.json`) throw Error("审查原文与当前轮次不匹配，请重新验收。");
+        const base=this.options.loaded.agentDir;
+        const file=hpdFile(base,join("subagent-artifacts","review-results",record.executionId+".json"),4_194_304);
+        if(!file || relative(file.path,record.resultRef)) throw Error("审查原文不在当前证据目录");
+        const raw=readFileSync(file.path,"utf8");
+        if(record.resultDigest && createHash("sha256").update(raw).digest("hex")!==record.resultDigest) throw Error("审查原文摘要不匹配");
+        return raw;
+      },
+      onQuestion: question => {
+        const slot = getSlot();
+        if (!slot || slot.invalidated || question.sessionId !== slot.id) return;
+        const run = slot.expert.getRun(question.runId);
+        if (run?.autonomy) return;
+        const task = question.taskId === "@final" ? run?.finalTask : run?.tasks.find(t=>t.id === question.taskId);
+        const input = `[Euler 待答问题] 仅使用 reply_to_worker 回答以下技术问题，不得扩大已批准范围或创建计划。\n${JSON.stringify(question)}\n原任务 ${task?.description}。排除事项 ${JSON.stringify(run?.exclusions)}`;
+        slot.expertReplyTurn = true;
+        void this.dispatchPrompt(slot,slot.runtime.session,input,[],"followUp").then(result=>{
+          if (!result.ok) slot.expertReplyTurn = false;
+        });
+      },
+      spawnWorker: async ({ role, name, task, cwd, sandbox, model, thinking, signal, onStarted, checkRunBudget }) => {
         const spawned = await bridge.spawnSubagent({
           role,
           name,
@@ -1004,22 +1091,35 @@ export class PiHost {
           worktree: false,
           model,
           thinking,
-          silentMailbox: true,
+          silentMailbox: true, checkRunBudget,
         });
         if (!spawned.ok || !spawned.record) {
           throw new Error(spawned.error || `无法派发子代理 ${name}`);
         }
-        return bridge.waitForSubagentRunEnd(spawned.record.id, signal);
+        onStarted?.(spawned.record.id,spawned.record.executionId);
+        const result=await bridge.waitForSubagentRunEnd(spawned.record.id,signal);
+        if (!spawned.record.executionId || spawned.record.executionId!==result.executionId) throw Error("HPD execution mismatch");
+        return result;
       },
-      continueWorker: async ({ agentId, message, signal }) => {
-        const sent = await bridge.sendToSubagent(agentId, message, "followUp");
+      continueWorker: async ({ agentId, message, signal, checkRunBudget, onDispatched }) => {
+        signal?.throwIfAborted();
+        const known = bridge.getSubagentRecord(agentId);
+        if (known && ["running","queued"].includes(known.status)) throw Error("HPD execution busy");
+        const prior = known?.executionId;
+        if (!prior) throw Error("HPD agent not found");
+        const sent = await bridge.sendToSubagent(agentId, message, "followUp", undefined, prior, checkRunBudget);
         if (!sent.ok) {
           throw new Error(sent.error || `无法向子代理 ${agentId} 追加任务`);
         }
-        return bridge.waitForSubagentRunEnd(agentId, signal);
+        onDispatched?.(agentId,sent.executionId);
+        const record = await bridge.waitForSubagentRunEnd(agentId, signal);
+        if (!sent.executionId || sent.executionId !== record.executionId || record.executionId === prior) throw Error("代理返回了过期轮次");
+        return record;
       },
       stopWorker: async (agentId) => {
-        await bridge.stopSubagent(agentId, false).catch(() => undefined);
+        const stopped = await bridge.stopSubagent(agentId, false);
+        if (!stopped.ok) throw new Error(stopped.error || `停止失败 ${agentId}`);
+        await bridge.waitForSubagentRunEnd(agentId, AbortSignal.timeout(15000));
       },
       onRunUpdated: (run) => {
         const slot = getSlot();
@@ -1035,7 +1135,7 @@ export class PiHost {
       onRunFinished: (run) => {
         const slot = getSlot();
         if (!slot || slot.invalidated) return;
-        const summary = run.finalSummary || `专家计划「${run.title}」执行结束（${run.status}）。`;
+        const summary = run.finalSummary || `专家计划「${run.title}」已暂停。${run.lastError ?? ""}${run.isolationMode === "git_worktree" ? "尚未应用到工作区。" : "共享工作区可能已有改动。"}`;
         if (!this.isForeground(slot)) {
           slot.hasUnreadDone = true;
           this.notify(
@@ -1045,22 +1145,31 @@ export class PiHost {
             run.status === "completed" ? "info" : "warning",
           );
           this.scheduleSessionsStatusPush();
+        }
+        // A V4 delivery is projected from the accepted run. No extra paid client
+        // turn can change the deliverable or spend the remaining run budget.
+        if (run.autonomy) {
+          if (run.status === "completed" && this.isForeground(slot)) this.push({ type: "messages_replace", messages: this.messages(slot) });
           return;
         }
+        // Pending decisions are already represented by the card. Do not send a second
+        // prompt while the supervisor is deciding or the account is unavailable.
+        if (run.status !== "completed" && [...run.tasks, run.finalTask].some(t =>
+          t?.question || t?.pause?.reason === "service" || t?.pause?.reason === "storage" ||
+          (t?.pause?.reason === "environment" && t.pause.message.startsWith("子代理扩展"))
+        )) return;
+        // Deliver through the originating session even if the user changed tabs.
         slot.expertDeliveryTurn = true;
         const deliveryPrompt = [
-          `[Euler Expert Mode 编排汇总]`,
+          deliveryHeader(run.runId),
           summary,
           "",
           run.status === "completed"
-            ? "以上所有步骤已通过独立验收并合入工作区。请用简洁清晰的中文向用户呈现最终交付报告（核心改动、验证结论与下一步建议），不要再调用 present_expert_plan。"
+            ? "按上述记录逐项披露遗留问题和未验证范围，准确说明实际验收方式。请用简洁清晰的中文向用户呈现最终交付报告（核心改动、验证结论与下一步建议），不要再调用 present_expert_plan。"
             : "部分步骤未通过验收已暂停。请用简洁清晰的中文向用户说明当前已完成部分、具体卡点原因，并告知可在 DAG 卡片中点击失败节点重试或补充说明，不要再调用 present_expert_plan。",
         ].join("\n");
-        void this.sendPrompt({ text: deliveryPrompt, attachments: [] })
-          .catch(() => undefined)
-          .finally(() => {
-            slot.expertDeliveryTurn = false;
-          });
+        void this.dispatchPrompt(slot, slot.runtime.session, deliveryPrompt, [], "followUp")
+          .then(result => { if (!result.ok) slot.expertDeliveryTurn = false; });
       },
     });
     return { bus, approvals, questions, plans, expert, bridge };
@@ -1101,8 +1210,9 @@ export class PiHost {
       const { bus, approvals, questions, plans, expert, bridge } = this.createSlotComponents(getSlot);
       const { pi } = this.options.loaded;
       const permissionsExtension = createDesktopPermissionsExtension({
+      canReplyToWorker: () => expert.hasPendingSupervisorQuestion(),
         getMode: () => {
-          if (this.store.expertMode.enabled) return "plan";
+          if (getSlot()?.expertEnabled || expert.hasActiveRunningRun() || getSlot()?.expertDeliveryTurn || getSlot()?.expertReplyTurn) return "plan";
           return getSlot()?.mode ?? this.store.defaultPermissionMode;
         },
         approvals,
@@ -1141,6 +1251,7 @@ export class PiHost {
               });
               const stream = await session.agent.streamFunction(model, context, {
                 cacheRetention: "none",
+                maxRetries: 0,
                 maxTokens,
                 signal,
               });
@@ -1169,14 +1280,15 @@ export class PiHost {
         fetcher: (url, init) => net.fetch(url, init),
       });
       const planExtension = createDesktopPlanExtension({
-        getMode: () => (this.store.expertMode.enabled ? "regular" : (getSlot()?.mode ?? this.store.defaultPermissionMode)),
+        getMode: () => (Boolean(getSlot()?.expertEnabled) ? "regular" : (getSlot()?.mode ?? this.store.defaultPermissionMode)),
         getExecutionMode: () => getSlot()?.executionMode ?? this.defaultExecutionMode(),
         getSessionId: () => getSlot()?.id ?? "session",
         plans,
       });
       const expertPlanExtension = createExpertPlanExtension({
-        isExpertModeEnabled: () => this.store.expertMode.enabled,
+        isExpertModeEnabled: () => Boolean(getSlot()?.expertEnabled),
         isDeliveryTurn: () => Boolean(getSlot()?.expertDeliveryTurn),
+      isReplyTurn: () => Boolean(getSlot()?.expertReplyTurn),
         getConfig: () => this.store.expertMode,
         getExecutionMode: () => getSlot()?.executionMode ?? this.defaultExecutionMode(),
         getSessionId: () => getSlot()?.id ?? "session",
@@ -1192,6 +1304,7 @@ export class PiHost {
         .createAgentSessionServices({
           cwd,
           agentDir: this.options.loaded.agentDir,
+          settingsManager: createEulerSettings(this.options.loaded, cwd, this.options.loaded.agentDir),
           ...(this.sharedModelRuntime ? { modelRuntime: this.sharedModelRuntime } : {}),
           resourceLoaderOptions: {
             eventBus: bus,
@@ -1206,6 +1319,8 @@ export class PiHost {
               } }),
               permissionsExtension,
               historyTraceExtension,
+              imageContextExtension(id => this.store.imagePins(id)),
+              codexSpeedExtension(provider => this.store.fastFor(provider), this.publicLimits),
               safeCompactionExtension,
               skillDisclosureExtension,
               questionExtension,
@@ -1321,6 +1436,7 @@ export class PiHost {
       questions,
       plans,
       expert,
+      expertEnabled: false,
       expertDeliveryTurn: false,
       mode: initialMode,
       executionMode: this.defaultExecutionMode(),
@@ -1378,6 +1494,9 @@ export class PiHost {
     slot.questions.reset();
     slot.plans.reset();
     slot.liveIds.clear();
+    slot.stats = new Map();
+    slot.requestStart = slot.firstDelta = slot.requestBytes = undefined;
+    slot.compactionStart = slot.compactionMs = slot.retries = undefined;
     slot.liveTools.clear();
     slot.toolOwners.clear();
     for (const token of slot.pendingCheckpoints) token.cancelled = true;
@@ -1389,8 +1508,18 @@ export class PiHost {
       followUp: [...session.getFollowUpMessages()],
     };
     slot.bridge.selectSession(session.sessionId);
-    slot.expert.loadSession(session.sessionId);
+    const runs = slot.expert.loadSession(session.sessionId);
+    slot.expertEnabled = this.store.sessionMode(slot.id) ?? (runs.length > 0 ||
+      (!session.sessionFile || !existsSync(session.sessionFile)) && this.store.expertMode.defaultEnabled);
+    if (slot.expertEnabled && slot.mode === "plan") slot.mode = slot.executionMode;
+    if (session.sessionFile && existsSync(session.sessionFile)) this.store.setSessionMode(slot.id, slot.expertEnabled);
     this.subscribeSlot(slot, session);
+    guardRequestSize(session.agent, bytes => {
+      if (slot.invalidated || slot.runtime.session !== session) return;
+      slot.requestStart = performance.now();
+      slot.requestBytes = bytes;
+      slot.firstDelta = undefined;
+    });
     await session.bindExtensions({
       uiContext: this.options.createUi((text, level) => {
         const capture = this.commandOutput.getStore();
@@ -1412,7 +1541,10 @@ export class PiHost {
           return result;
         }),
         fork: (entryId, options) => this.change(async () => {
+          const inherited = slot.expertEnabled;
           const result = await this.replaceInSlot(slot, (runtime) => runtime.fork(entryId, options));
+          slot.expertEnabled = inherited;
+          this.store.setSessionMode(slot.id, inherited);
           if (this.isForeground(slot)) await this.publishState();
           return result;
         }),
@@ -1441,6 +1573,7 @@ export class PiHost {
   }
 
   private subscribeSlot(slot: SessionSlot, session: AgentSession): void {
+    installImageReadCache(session);
     slot.unsubscribe?.();
     slot.unsubscribe = session.subscribe((event) => {
       if (slot.runtime.session === session && !slot.invalidated) this.onSessionEvent(slot, session, event);
@@ -1473,6 +1606,11 @@ export class PiHost {
   }
 
   private async disposeSlot(slot: SessionSlot, abortRunning = false): Promise<void> {
+    if (slot.expert.hasActiveRunningRun()) {
+      const stops = await Promise.all(slot.expert.getRuns().filter(r=>r.status === "running").map(r=>slot.expert.cancelRun(r.runId,this.closing)));
+      const error = stops.find(r=>!r.ok);
+      if (error) throw new Error(error.error);
+    }
     if (this.slots.get(slot.id) === slot) this.slots.delete(slot.id);
     if (this.activeSlot === slot) this.activeSlot = undefined;
     slot.invalidated = true;
@@ -1523,6 +1661,7 @@ export class PiHost {
   }
 
   private async replaceInSlot<T>(slot: SessionSlot, operation: (runtime: AgentSessionRuntime) => Promise<T>): Promise<T> {
+    if (slot.expert.hasActiveRunningRun()) throw new Error("当前任务执行中，请新开会话或先停止任务。");
     const runtime = slot.runtime;
     const previous = { cwd: runtime.cwd, file: runtime.session.sessionFile };
     try { return await operation(runtime); }
@@ -1636,7 +1775,7 @@ export class PiHost {
     const excludeThreadIds = new Set<string>();
     for (const slot of this.slots.values()) {
       if (slot.invalidated) continue;
-      if (!manual || slot.streaming || slot.runtime.session.isStreaming || slot.runtime.session.isCompacting) {
+      if (!manual || slot.expert.hasActiveRunningRun() || slot.streaming || slot.runtime.session.isStreaming || slot.runtime.session.isCompacting) {
         excludeThreadIds.add(slot.id);
       }
     }
@@ -1685,7 +1824,14 @@ export class PiHost {
     const costLookup = this.estimateReferenceCostFor(slot);
     switch (event.type) {
       case "agent_start":
+        this.store.setSessionMode(slot.id, slot.expertEnabled);
+        this.setSlotStreaming(slot, true);
+        break;
+      case "auto_retry_start":
+        slot.retries = (slot.retries ?? 0) + 1;
+        break;
       case "compaction_start":
+        slot.compactionStart = performance.now();
         this.setSlotStreaming(slot, true);
         break;
       case "queue_update":
@@ -1708,6 +1854,10 @@ export class PiHost {
         break;
       case "message_update": {
         const part = event.assistantMessageEvent;
+        if (slot.requestStart !== undefined && slot.firstDelta === undefined &&
+          (part.type === "text_delta" || part.type === "thinking_delta" || part.type === "toolcall_delta") && part.delta) {
+          slot.firstDelta = Math.round(performance.now() - slot.requestStart);
+        }
         const messageId = slot.assistant?.id;
         if (!messageId) break;
         if (part.type === "thinking_start") {
@@ -1771,6 +1921,12 @@ export class PiHost {
           ? userMessage(message, id)
           : assistantMessage(message, id, slot.liveTools, costLookup, this.liveThinking, undefined, this.memoryStore.memoryRoot);
         if (message.role === "assistant") {
+          if (slot.requestBytes !== undefined) {
+            chat.requestStats = {bytes:slot.requestBytes, ttftMs:slot.firstDelta, compactionMs:slot.compactionMs, retries:slot.retries ?? 0};
+            slot.stats?.set(id,chat.requestStats);
+            if (slot.stats && slot.stats.size > 1024) slot.stats.delete(slot.stats.keys().next().value!);
+          }
+          slot.requestBytes = slot.firstDelta = slot.compactionMs = slot.requestStart = slot.retries = undefined;
           slot.assistant = chat;
           if (chat.memoryCitation) {
             void this.memoryStore
@@ -1861,6 +2017,8 @@ export class PiHost {
         if (this.isForeground(slot)) this.pushContext(slot);
         break;
       case "agent_settled":
+        slot.expertDeliveryTurn = false;
+        slot.expertReplyTurn = false;
         slot.assistant = undefined;
         slot.queuedMessages = {
           steering: [...session.getSteeringMessages()],
@@ -1882,6 +2040,10 @@ export class PiHost {
         }
         break;
       case "compaction_end":
+        if (slot.compactionStart !== undefined) {
+          slot.compactionMs = Math.round(performance.now()-slot.compactionStart);
+          slot.compactionStart = undefined;
+        }
         this.setSlotStreaming(slot, session.isStreaming);
         if (this.isForeground(slot)) {
           this.push({ type: "messages_replace", messages: this.messages(slot) });
@@ -1916,6 +2078,18 @@ export class PiHost {
       session.sessionFile,
       this.memoryStore.memoryRoot,
     );
+    const pins = this.store.imagePins(slot.id);
+    for (const msg of messages) {
+      if (msg.role === "assistant") msg.requestStats = slot.stats?.get(msg.id);
+      if (msg.role !== "user" || !msg.entryId || !msg.attachments?.length) continue;
+      let ordinal = 0;
+      for (const attachment of msg.attachments) {
+        if (!attachment.isImage) continue;
+        const ref = msg.entryId + ":" + ++ordinal;
+        attachment.reference = {sessionId:slot.id, ref, pinned:pins.includes(ref)};
+      }
+    }
+    projectLocalDelivery(messages, slot.id, slot.expert.deliveryReports());
     if (slot.assistant?.isStreaming) messages.push(structuredClone(slot.assistant));
     return messages;
   }
@@ -2117,7 +2291,7 @@ export class PiHost {
     for (const info of infos) {
       const slot = this.slots.get(info.id);
       const isRunning = slot
-        ? slot.streaming || slot.runtime.session.isStreaming || slot.runtime.session.isCompacting
+        ? slot.expert.hasActiveRunningRun() || slot.streaming || slot.runtime.session.isStreaming || slot.runtime.session.isCompacting
         : false;
       const runningSubagents = slot ? slot.bridge.runningCount() : 0;
       const pendingApprovals = slot ? slot.approvals.requests().length : 0;
@@ -2171,7 +2345,7 @@ export class PiHost {
         modifiedAt: Date.now(),
         pinned: this.store.isSessionPinned(slot.id),
         orderIndex: getOrderIndex(slot.cwd, slot.id),
-        isRunning: slot.streaming || session.isStreaming || session.isCompacting,
+        isRunning: slot.expert.hasActiveRunningRun() || slot.streaming || session.isStreaming || session.isCompacting,
         runningSubagents: slot.bridge.runningCount(),
         hasUnreadDone: slot.hasUnreadDone,
         pendingApprovals: slot.approvals.requests().length,
@@ -2234,7 +2408,9 @@ export class PiHost {
               return true;
             })
           : ["off"];
+      const subscribed = isOfficialSubscription(model) && modelRuntime.isUsingSubscription(model.provider);
       return { provider: model.provider, id: model.id, name: model.name, contextWindow: model.contextWindow,
+        ...(subscribed ? {codexSubscription: true, codexFast: hasFast(model) ? this.store.fastFor(model.provider) : undefined} : {}),
         maxTokens: model.maxTokens, reasoning: model.reasoning, supportsImages: Array.isArray(model.input) ? model.input.includes("image") : false,
         available: available.has(model.provider + "/" + model.id), thinkingLevels: supported,
         cost: model.cost ?? { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } };
@@ -2280,6 +2456,7 @@ export class PiHost {
       pendingQuestions: slot.questions.requests(),
       pendingPlan: slot.plans.getPending(),
       expertMode: this.store.expertMode,
+      expertEnabled: slot.expertEnabled,
       expertRuns: slot.expert.getRuns(),
       piVersion: this.options.loaded.version,
       onboardingCompleted: this.store.onboardingCompleted,
@@ -2291,7 +2468,7 @@ export class PiHost {
     this.push({ type: "session_state", state });
     this.push({ type: "messages_replace", messages: state.messages });
     this.push({ type: "queue_updated", queuedMessages: state.queuedMessages });
-    this.push({ type: "expert_runs_replace", runs: state.expertRuns });
+    this.push({ type: "expert_runs_replace", sessionId: state.activeSessionId, runs: state.expertRuns });
     this.push({ type: "subagent_event", event: { type: "snapshot", agents: state.subagents } });
     return state;
   }
@@ -2483,6 +2660,8 @@ export class PiHost {
         nextSlot = await this.openSlot(target.cwd);
         nextSlot.runtime.session.setSessionName(forkName);
       }
+      nextSlot.expertEnabled = this.store.sessionMode(target.id) ?? nextSlot.expert.hasHistory(target.id);
+      this.store.setSessionMode(nextSlot.id, nextSlot.expertEnabled);
       this.focusSlot(nextSlot);
       await this.evictIdleSlots();
       return this.publishState();
@@ -2586,7 +2765,28 @@ export class PiHost {
         payload.streamingBehavior === "followUp" || payload.streamingBehavior === "steer"
           ? payload.streamingBehavior
           : this.store.defaultStreamingBehavior;
+      if (payload.sessionId && payload.sessionId !== slot.id) throw new Error("会话已切换，请重试。");
       let text = this.normalizeSkillReferences(payload.text.trim(), session);
+      if (!payload.revisionRunId && !payload.attachments.length && /^(继续|继续执行|继续验收)[。！!]?$/u.test(text)) {
+        const runs = slot.expert.getRuns().filter(r=>r.schemaVersion === 3 && ["paused","failed","running"].includes(r.status));
+        if (runs.length === 1) {
+          const recovered = await slot.expert.recoverSharedDependency(runs[0].runId);
+          if (recovered) return {...recovered,handled:true};
+        }
+        const choices = runs.flatMap(r=>[...r.tasks,r.finalTask].flatMap(t=>t?.pause ? [{r,t,p:t.pause}] : []));
+        if (choices.length === 1 && choices[0].p.action !== "answer") {
+          const {r,t,p} = choices[0];
+          return {...await slot.expert.resumeExpertRun({sessionId:slot.id,runId:r.runId,taskId:t.id,pauseId:p.id,action:p.action}),handled:true};
+        }
+        if (choices.length) this.push({type:"expert_resume_choices",sessionId:slot.id,runIds:[...new Set(choices.map(c=>c.r.runId))]});
+        else if (runs.some(r=>r.status === "running")) this.notify("原计划正在执行中。","info");
+        if (runs.length) return {ok:true,handled:true};
+      }
+      if (payload.revisionRunId) {
+        const run = slot.expert.getRun(payload.revisionRunId);
+        if (!slot.expertEnabled || run?.status !== "pending_approval") throw new Error("此计划已失效或专家模式已关闭");
+        text = `请根据以下意见修订待确认计划「${run.title}」（${run.runId}），重新提交完整计划。\n原计划：${run.markdown}\n修改意见：${text}`;
+      }
       const planMatch = /^\/plan(?:\s+([\s\S]*))?$/i.exec(text);
       if (planMatch) {
         this.enterPlanMode(slot);
@@ -2601,11 +2801,21 @@ export class PiHost {
         text = planTask ? `/plan ${planTask}` : "/plan";
       }
       const images: PiImage[] = [];
+      const pinned = this.store.imagePins(slot.id);
+      const originals = pinned.length ? branchImages(session.sessionManager.getBranch()).byRef : undefined;
+      const encodedImages = new Set(pinned.map(ref=>originals?.get(ref)?.data ?? ""));
+      let imageBytes = uniqueImageBytes(encodedImages);
       const files: string[] = [];
       for (const attachment of payload.attachments) {
         if (attachment.isImage) {
           const data = /^data:([^;,]+);base64,([\s\S]+)$/.exec(attachment.dataUrl ?? "");
-          images.push({ type: "image", data: data?.[2] ?? (await readFile(attachment.path)).toString("base64"), mimeType: data?.[1] ?? attachment.mimeType });
+          const encoded = data?.[2] ?? (await readFile(attachment.path)).toString("base64");
+          if (!encodedImages.has(encoded)) {
+            encodedImages.add(encoded);
+            imageBytes += encoded.length;
+          }
+          if (imageBytes > MAX_IMAGE_BYTES) return {ok:false,error:"图片编码后合计超过 24 MiB，请分批发送、缩小图片或取消固定。"};
+          images.push({ type: "image", data: encoded, mimeType: data?.[1] ?? attachment.mimeType });
         } else {
           const path = resolve(slot.cwd, attachment.path);
           files.push("@file " + JSON.stringify(path));
@@ -2642,6 +2852,7 @@ export class PiHost {
         ]);
       }
 
+      slot.expert.noteUserInput();
       const result = await this.dispatchPrompt(slot, session, text, images, streamingBehavior);
       if ((!result.ok || result.queued || result.handled) && preCheckpointToken) {
         preCheckpointToken.cancelled = true;
@@ -2929,27 +3140,38 @@ export class PiHost {
     return { ok: true, permissionMode: slot.mode };
   }
 
-  async setExpertModeEnabled(enabled: boolean): Promise<ExpertModeConfig> {
+  async setImagePin(sessionId: string, ref: string, enabled: boolean) {
     await this.lifecycle;
-    const config = this.store.setExpertModeEnabled(Boolean(enabled));
-    const slot = this.activeSlot && !this.activeSlot.invalidated ? this.activeSlot : undefined;
-    if (config.enabled && slot && slot.mode === "plan") {
-      slot.mode = slot.executionMode;
-    }
-    this.push({ type: "expert_mode_changed", config });
-    if (slot && this.isForeground(slot)) {
-      this.push({
-        type: "session_state",
-        state: { expertMode: config, permissionMode: slot.mode, planReturnMode: slot.executionMode },
-      });
-    }
-    return config;
+    const slot = this.findSlot(sessionId);
+    if (!slot || !this.isForeground(slot) || typeof enabled !== "boolean") throw Error("当前会话已切换。");
+    const branch = slot.runtime.session.sessionManager.getBranch();
+    const {byRef} = branchImages(branch.filter(e=>e.type==="message" && e.message.role==="user"));
+    if (!byRef.has(ref)) throw Error("当前分支中找不到图片。");
+    const pins = new Set(this.store.imagePins(sessionId).filter(k=>byRef.has(k)));
+    if (enabled) pins.add(ref);
+    else pins.delete(ref);
+    if (uniqueImageBytes([...pins].map(k=>byRef.get(k)!.data))>MAX_IMAGE_BYTES) throw Error("固定图片合计超过 24 MiB，请先取消部分固定。");
+    this.store.saveImagePins(sessionId, [...pins]);
+    this.push({type:"messages_replace",messages:this.messages(slot)});
+  }
+
+  async setSessionExpertMode(sessionId: string, enabled: boolean): Promise<void> {
+    await this.lifecycle;
+    const slot = this.findSlot(sessionId);
+    if (!slot || typeof enabled !== "boolean") throw new Error("会话已失效");
+    if (enabled && slot.plans.getPending()) throw new Error("请先处理当前规划方案");
+    this.store.setSessionMode(sessionId, enabled);
+    slot.expertEnabled = enabled;
+    if (enabled && slot.mode === "plan") slot.mode = slot.executionMode;
+    this.push({ type: "expert_mode_changed", sessionId, enabled });
+    if (this.isForeground(slot)) this.push({ type: "session_state", state: {
+      expertEnabled: enabled, permissionMode: slot.mode, planReturnMode: slot.executionMode,
+    }});
   }
 
   async updateExpertModeConfig(patch: Partial<ExpertModeConfig>): Promise<ExpertModeConfig> {
     await this.lifecycle;
     const config = this.store.updateExpertModeConfig(patch);
-    this.push({ type: "expert_mode_changed", config });
     if (this.activeSlot && this.isForeground(this.activeSlot)) {
       this.push({ type: "session_state", state: { expertMode: config } });
     }
@@ -2973,6 +3195,20 @@ export class PiHost {
   async cancelExpertRun(runId: string): Promise<{ ok: boolean; error?: string }> {
     await this.lifecycle;
     return this.currentSlot.expert.cancelRun(runId);
+  }
+
+  async expertEvidence(req: Parameters<ExpertOrchestrator["readEvidence"]>[0]) {
+    await this.lifecycle;
+    const slot=this.currentSlot;
+    if (slot.invalidated || slot.id!==req.sessionId) return {error:"会话已切换"};
+    return slot.expert.readEvidence(req);
+  }
+
+  async resumeExpertRun(req: import("@shared/ipc").ResumeExpertRequest) {
+    await this.lifecycle;
+    const slot = this.currentSlot;
+    if (slot.id !== req.sessionId || slot.invalidated) return {ok:false,error:"会话已切换"};
+    return slot.expert.resumeExpertRun(req);
   }
 
   async retryExpertTask(
@@ -3026,7 +3262,10 @@ export class PiHost {
   forkAtEntry(entryId: string): Promise<AppBootstrapState> {
     return this.change(async () => {
       const slot = this.currentSlot;
+      const inherited = slot.expertEnabled;
       await this.replaceInSlot(slot, (runtime) => runtime.fork(entryId, { position: "at" }));
+      slot.expertEnabled = inherited;
+      this.store.setSessionMode(slot.id, inherited);
       return this.publishState();
     });
   }
@@ -3334,6 +3573,33 @@ export class PiHost {
     });
   }
 
+  async getCodexSubscription(force?: boolean, provider = codexProvider): Promise<import("@shared/ipc").CodexSubscription> {
+    await this.lifecycle;
+    await this.initialize();
+    const runtime = this.current.services.modelRuntime;
+    if (!isSubscriptionProvider(provider)) return {connected:false, fast:false};
+    const info = provider === publicProvider ? this.publicLimits.read() : await this.codexLimits.read(runtime, force === true);
+    if (this.closing || this.current.services.modelRuntime !== runtime || !runtime.isUsingSubscription(provider))
+      return {connected:false, fast:false};
+    return {connected:true, fast:this.store.fastFor(provider), ...info};
+  }
+
+  async setCodexFast(enabled: boolean, provider = codexProvider): Promise<boolean> {
+    await this.lifecycle;
+    if (!isSubscriptionProvider(provider) || typeof enabled !== "boolean" || !this.current.services.modelRuntime.isUsingSubscription(provider))
+      throw Error("请先登录对应的 ChatGPT 订阅。");
+    this.store.setCodexFast(enabled, provider);
+    this.push({type:"session_state",state:{models:this.models()}});
+    return this.store.fastFor(provider);
+  }
+
+  private resetCodexPreferences(providerId: string) {
+    if (!isSubscriptionProvider(providerId)) return;
+    if (providerId === publicProvider) this.publicLimits.clear();
+    else this.codexLimits.clear();
+    this.store.setCodexFast(false, providerId);
+  }
+
   async listProviderAccounts(): Promise<ProviderAccountItem[]> {
     await this.lifecycle;
     await this.initialize();
@@ -3464,6 +3730,7 @@ export class PiHost {
       void (async () => {
         try {
           await modelsRuntime.login(providerId, authType, interaction, { agentName: "Euler" });
+          this.resetCodexPreferences(providerId);
           try {
             await modelsRuntime.refresh({
               providers: [providerId],
@@ -3566,6 +3833,7 @@ export class PiHost {
           writeFileSync(authPath, `${JSON.stringify(existing, null, 2)}\n`, { encoding: "utf8", mode: 0o600 });
         }
 
+        this.resetCodexPreferences(providerId);
         await modelsRuntime.refresh({ providers: [providerId], allowNetwork: false });
         if (this.current.session.isIdle) {
           await this.reloadResources();
@@ -3585,6 +3853,7 @@ export class PiHost {
         await this.initialize();
         const modelsRuntime = this.current.services.modelRuntime;
         await modelsRuntime.logout(providerId);
+        this.resetCodexPreferences(providerId);
         await modelsRuntime.refresh({ providers: [providerId], allowNetwork: false }).catch(() => undefined);
         await this.publishState();
         return this.buildProviderAccounts();

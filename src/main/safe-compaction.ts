@@ -668,6 +668,16 @@ function isAbortError(error: unknown, signal?: AbortSignal): boolean {
   return false;
 }
 
+// Only shrinking the prompt can fix a size rejection. Never fan out service failures.
+export function canSplitForCompaction(error: unknown, depth: number): boolean {
+  const e = error as {status?: number; statusCode?: number; code?: string; message?: string} | undefined;
+  const reason = [e?.status ?? e?.statusCode, e?.code, e?.message ?? String(error)].join(" ").trim();
+  if (/\b(?:401|402|403|408|429|5\d\d)\b|rate.?limit|quota|unauthori[sz]ed|authentication|timed? ?out|ECONN|network|fetch failed|限流|余额不足|鉴权|超时/i.test(reason)) return false;
+  if (/\b413\b|context[_ -]?(?:length[_ -]?exceeded|overflow|window exceeded)|maximum context length|too many (?:input )?tokens|(?:request|input|body|payload|prompt|context).{0,35}(?:too (?:large|long)|exceeds? (?:the )?(?:maximum|limit))|上下文.{0,8}(?:超限|过长|溢出)|请求体过大|Summarization generation hit the token cap/i.test(reason)) return true;
+  // One diagnostic split for relays that mask an oversized request behind this exact error.
+  return depth === 0 && /^400 Invalid input received\.?$/i.test(reason);
+}
+
 function buildChunkPrompt(params: {
   chunkText: string;
   previousSummary?: string;
@@ -838,6 +848,7 @@ export async function runChunkedRollingCompaction(
       maxTokens: number,
       conciseRetry: boolean,
     ): Promise<SafeCompactionLlmResult> => {
+      signal?.throwIfAborted();
       const userPrompt = buildChunkPrompt({
         chunkText: text,
         previousSummary: rollingSummary,
@@ -863,6 +874,7 @@ export async function runChunkedRollingCompaction(
         // Retry once with explicit brevity constraint so summary completes cleanly
         response = await runAttempt(item.text, Math.min(safeCompletionMaxTokens + 2048, 10_240), true);
       }
+      if (response.stopReason === "aborted" || signal?.aborted) throw new DOMException("Compaction aborted", "AbortError");
       if (response.stopReason === "error") {
         throw new Error(response.errorMessage || "Summarization request failed");
       }
@@ -880,7 +892,7 @@ export async function runChunkedRollingCompaction(
 
     if (!response) {
       // Adaptive recovery: split failing chunk in half and process sequentially
-      if (item.depth < MAX_SPLIT_DEPTH) {
+      if (item.depth < MAX_SPLIT_DEPTH && canSplitForCompaction(lastError, item.depth)) {
         const halved = splitChunkInHalf(item.text);
         if (halved) {
           queue.unshift(
@@ -936,6 +948,7 @@ export function createSafeCompactionExtension(
           ? runtime.model.contextWindow
           : runtime.contextWindowFallback;
 
+      // Pi ignores thrown extension errors and would make another default summary request.
       const compaction = await runChunkedRollingCompaction({
         modelContextWindow: contextWindow,
         modelMaxTokens: runtime.model.maxTokens,
@@ -945,9 +958,15 @@ export function createSafeCompactionExtension(
         signal: event.signal,
         invokeSummaryLlm: runtime.invokeSummaryLlm,
         onProgress: runtime.onProgress,
+      }).catch((error: unknown) => {
+        if (!isAbortError(error, event.signal)) {
+          const reason = error instanceof Error ? error.message : String(error);
+          runtime.onProgress?.("上下文压缩失败，已保留原始记录。" + reason.slice(0, 180));
+        }
+        return undefined;
       });
 
-      return { compaction };
+      return compaction ? { compaction } : { cancel: true };
     });
   };
 }

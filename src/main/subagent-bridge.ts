@@ -13,6 +13,7 @@ const controlTimeoutMs = 15_000;
 // The extension's TS protocol is mirrored here so its source never enters the Electron bundle.
 type StreamEvent = (Exclude<SubagentWireEvent, { type: "snapshot" | "status" }> | {
   type: "status";
+  executionId?: string;
   agentId: string;
   status: SubagentRecord["status"];
   residency: SubagentRecord["residency"];
@@ -45,6 +46,7 @@ export interface BridgeSpawnRequest {
   thinking?: ThinkingLevel;
   cwd?: string;
   maxTurns?: number;
+  checkRunBudget?: () => string | undefined;
   tokenBudget?: number;
   silentMailbox?: boolean;
 }
@@ -56,11 +58,12 @@ type ControlRequest =
   | { action: "stop"; agentId: string; cleanupWorktree?: boolean }
   | { action: "spawn"; request: BridgeSpawnRequest }
   | {
-    action: "send";
+    action: "send"; expectedExecutionId?: string;
     agentId: string;
     message: string;
     delivery?: "steer" | "followUp";
-    sender?: "parent" | "user";
+    sender?: "parent" | "user" | "scheduler";
+    checkRunBudget?: () => string | undefined;
     tokenBudget?: number;
     attachments?: Array<{ name: string; path: string; isImage: boolean }>;
   }
@@ -80,6 +83,7 @@ type ControlResult = {
   content?: string;
   fileArtifacts?: SubagentFileArtifact[];
   budget?: unknown;
+  expertProtocol?: number;
 };
 
 function latestLine(text: string): string {
@@ -274,18 +278,32 @@ export class SubagentBridge {
     message: string,
     delivery?: "steer" | "followUp",
     attachments?: AttachmentItem[],
+    expectedExecutionId?: string,
+    checkRunBudget?: () => string | undefined,
   ) {
     const cleanAttachments = attachments?.map((a) => ({ name: a.name, path: a.path, isImage: a.isImage }));
     const { ok, record, error } = await this.control({
-      action: "send",
+      action: "send", expectedExecutionId,
       agentId,
       message,
       delivery,
-      sender: "user",
+      sender: expectedExecutionId ? "scheduler" : "user",
+      checkRunBudget,
       attachments: cleanAttachments,
     });
-    if (record) this.updateRecord(record);
-    return { ok, error };
+    if (record) {
+      const current = this.agents.get(agentId)?.record;
+      // A status/delta can precede the control acknowledgement. The successful
+      // compare-and-send, not the preview's activity timestamp, owns this transition.
+      if (current && current.executionId === expectedExecutionId && record.executionId !== expectedExecutionId) {
+        current.executionId = record.executionId;
+        current.status = record.status;
+        current.resultRef = undefined;
+      }
+      const ended = current && !["running", "queued"].includes(current.status);
+      if (!current || (current.executionId === record.executionId && !(ended && ["running", "queued"].includes(record.status)))) this.updateRecord(record);
+    }
+    return { ok, error, executionId: record?.executionId };
   }
 
   async inspectSubagent(agentId: string, mode: "artifact" | "diff" | "files") {
@@ -305,6 +323,15 @@ export class SubagentBridge {
   async getSubagentBudget(): Promise<SubagentBudgetSnapshot | null> {
     const { ok, budget } = await this.control({ action: "budget" });
     return ok && budget && typeof budget === "object" ? (budget as SubagentBudgetSnapshot) : null;
+  }
+
+  async checkExpertSupport(version = 3): Promise<void> {
+    // The read-only budget query is answered even by older extensions.
+    const result = await this.control({ action: "budget" });
+    if (!result.ok) throw Error("子代理扩展未就绪，请检查扩展加载状态并重启 Euler。");
+    if (!result.expertProtocol || result.expertProtocol < version) {
+      throw Error("子代理扩展版本不匹配，无法保存独立审查原文。请使用与当前 Euler 同版本的扩展，重启后继续原计划。");
+    }
   }
 
   async updateSubagentBudget(update: BudgetUpdate) {
@@ -336,7 +363,9 @@ export class SubagentBridge {
     };
     const state = this.agents.get(record.id);
     if (state) {
-      if (enriched.updatedAt >= state.record.updatedAt) state.record = enriched;
+      if (enriched.updatedAt >= state.record.updatedAt ||
+          (enriched.executionId && enriched.executionId === state.record.executionId &&
+           ["running", "queued"].includes(state.record.status) && !["running", "queued"].includes(enriched.status))) state.record = enriched;
       if (state.blocks.length === 0 && restoredTimeline && restoredTimeline.length > 0) {
         state.blocks = structuredClone(restoredTimeline);
       }
@@ -376,6 +405,13 @@ export class SubagentBridge {
   private consume(event: StreamEvent): void {
     if (!event || typeof event.agentId !== "string") return;
     const { timestamp, ...wire } = event;
+    const known = this.agents.get(wire.agentId)?.record;
+    // Never release a waiter for the new round with a previous round's result.
+    if (wire.type === "status" && wire.executionId && known?.executionId && wire.executionId !== known.executionId &&
+        (wire.status !== "queued" || timestamp < known.updatedAt)) return;
+    if (known?.executionId && wire.type === "run_end" && wire.record.executionId !== known.executionId) return;
+    if (wire.type!=="status" && wire.type!=="agent_spawned" && wire.executionId && known?.executionId &&
+        known.executionId!==wire.executionId) return;
     if (wire.type === "agent_spawned" || wire.type === "run_end") {
       this.flush();
       const state = this.updateRecord(wire.record);
@@ -388,7 +424,7 @@ export class SubagentBridge {
           for (const done of waiters) done(state.record);
         }
       }
-      this.emit(wire.type === "run_end" ? { ...wire, record: structuredClone(state.record) } : { ...wire, record: structuredClone(state.record) });
+      this.emit({ ...wire, record: structuredClone(state.record) });
       return;
     }
     const state = this.agents.get(wire.agentId);
@@ -404,6 +440,7 @@ export class SubagentBridge {
         block = kind === "thinking"
           ? { kind, id: wire.itemId, text: "", isStreaming: true, startedAt: timestamp } satisfies ChatThinkingBlock
           : { kind, id: wire.itemId, text: "" };
+        Object.assign(block,{executionId:wire.executionId});
         blocks.push(block);
       }
       if (block.kind !== "tool") {
@@ -429,7 +466,7 @@ export class SubagentBridge {
     switch (wire.type) {
       case "status": {
         const patch: Partial<SubagentRecord> = {
-          status: wire.status, residency: wire.residency, turns: wire.turns, updatedAt: timestamp,
+          executionId: wire.executionId ?? record.executionId, status: wire.status, residency: wire.residency, turns: wire.turns, updatedAt: timestamp,
           modelLabel: wire.modelLabel ?? record.modelLabel, externalSessionId: wire.externalSessionId ?? record.externalSessionId,
           worktreePath: wire.worktreePath ?? record.worktreePath, worktreeBranch: wire.worktreeBranch ?? record.worktreeBranch,
           runBudget: wire.runBudget ?? record.runBudget,
@@ -450,7 +487,7 @@ export class SubagentBridge {
         finishThinking(state, timestamp);
         if (!blocks.some((b) => b.kind === "user_message" && b.id === wire.itemId)) {
           blocks.push({
-            kind: "user_message",
+            kind: "user_message", executionId:wire.executionId,
             id: wire.itemId,
             text: wire.text,
             sender: wire.sender,
@@ -469,7 +506,7 @@ export class SubagentBridge {
           existing.toolName = wire.toolName;
           existing.args = wire.args;
         } else {
-          blocks.push({ kind: "tool", callId: wire.callId, toolName: wire.toolName, args: wire.args, output: "", isError: false, status: "running", startedAt: timestamp });
+          blocks.push({ executionId:wire.executionId,kind: "tool", callId: wire.callId, toolName: wire.toolName, args: wire.args, output: "", isError: false, status: "running", startedAt: timestamp });
         }
         state.lastActivity = wire.toolName;
         break;

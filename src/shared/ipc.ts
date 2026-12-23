@@ -34,7 +34,30 @@ export interface SessionSummary {
   hasPendingPlan?: boolean;
 }
 
+export interface CodexLimitWindow {
+  group?: string;
+  seconds?: number;
+  used: number;
+  resetAt?: number;
+  secondary: boolean;
+}
+export interface CodexSubscription {
+  connected: boolean;
+  fast: boolean;
+  error?: string;
+  usage?: {
+    plan?: string;
+    windows: CodexLimitWindow[];
+    limited: boolean;
+    creditBalance?: number;
+    unlimited: boolean;
+    updatedAt: number;
+  };
+}
+
 export interface ModelItem {
+  codexSubscription?: boolean;
+  codexFast?: boolean;
   provider: string;
   id: string;
   name: string;
@@ -103,6 +126,7 @@ export interface AttachmentItem {
   size: number;
   isImage: boolean;
   dataUrl?: string;
+  reference?: {sessionId: string; ref: string; pinned: boolean};
 }
 
 export interface ChatToolImage {
@@ -145,13 +169,13 @@ export interface ChatUserPromptBlock {
   kind: "user_message";
   id: string;
   text: string;
-  sender: "parent" | "user";
+  sender: "parent" | "user" | "scheduler";
   delivery?: "initial" | "steer" | "followUp";
   attachments?: Array<{ name: string; path: string; isImage: boolean }>;
   timestamp: number;
 }
 
-export type ChatContentBlock = ChatThinkingBlock | ChatToolCallBlock | ChatTextBlock | ChatUserPromptBlock;
+export type ChatContentBlock = (ChatThinkingBlock | ChatToolCallBlock | ChatTextBlock | ChatUserPromptBlock) & {executionId?:string};
 
 export interface ChatCompactionMeta {
   tokensBefore?: number;
@@ -186,6 +210,7 @@ export interface ChatMemoryCitation {
 export interface ChatMessage {
   id: string;
   entryId?: string;
+  requestStats?: { bytes: number; ttftMs?: number; compactionMs?: number; retries: number };
   role: "user" | "assistant" | "system";
   timestamp: number;
   text?: string;
@@ -283,12 +308,15 @@ export interface SubagentRecord {
   updatedAt: number;
   completedAt?: number;
   lastSummary: string;
+  resultRef?: string;
+  resultDigest?:string;contextLimit?:number;
+  executionId?: string;
   lastError?: string;
   fileArtifacts?: SubagentFileArtifact[];
   runBudget?: SubagentRunBudgetState;
   restoredFromHistory?: boolean;
   originSessionTag?: string;
-  supervisorNotes: Array<{ timestamp: string; kind: "question" | "blocker" | "progress"; message: string }>;
+  supervisorNotes: Array<(SupervisorMessage & { timestamp: string })>;
 }
 
 export interface HistoricalSubagentItem {
@@ -317,7 +345,7 @@ export interface SubagentPreviewState {
   lastActivity: string;
 }
 
-export type SubagentWireEvent =
+export type SubagentWireEvent = { executionId?:string } & (
   | { type: "snapshot"; agents: SubagentPreviewState[] }
   | { type: "agent_spawned"; agentId: string; record: SubagentRecord }
   | { type: "status"; agentId: string; patch: Partial<SubagentRecord>; lastActivity?: string }
@@ -327,7 +355,7 @@ export type SubagentWireEvent =
     agentId: string;
     itemId: string;
     text: string;
-    sender: "parent" | "user";
+    sender: "parent" | "user" | "scheduler";
     delivery?: "initial" | "steer" | "followUp";
     attachments?: Array<{ name: string; path: string; isImage: boolean }>;
     timestamp: number;
@@ -338,9 +366,9 @@ export type SubagentWireEvent =
   | { type: "tool_output_delta"; agentId: string; callId: string; delta: string }
   | { type: "tool_end"; agentId: string; callId: string; toolName: string; result: string; isError: boolean; images?: ChatToolImage[] }
   | { type: "usage"; agentId: string; usage: SubagentUsage }
-  | { type: "supervisor_note"; agentId: string; note: { timestamp: string; kind: "question" | "blocker" | "progress"; message: string } }
+  | { type: "supervisor_note"; executionId?: string; agentId: string; note: (SupervisorMessage & { timestamp: string }) }
   | { type: "error"; agentId: string; error: string }
-  | { type: "run_end"; agentId: string; record: SubagentRecord };
+  | { type: "run_end"; agentId: string; record: SubagentRecord });
 
 export interface SessionTreeNodeDto {
   id: string;
@@ -559,8 +587,121 @@ export interface ExpertModelRoute {
   thinkingLevel?: ThinkingLevel;
 }
 
+export type VerificationStage = "node" | "integration" | "final";
+export interface AcceptanceItem {
+  id: string; description: string; required: boolean; evidence: string;
+  /** Older plans have no stage or source. New plans normalize both before approval. */
+  stage?: VerificationStage; evidenceTaskId?: string; evidenceSource?: "command" | "review" | "both";
+  originTaskId?: string;
+}
+export interface TestPolicy {
+  format: "node" | "tap" | "json";
+  minimum?: number;
+  report?: string;
+}
+export interface TestCounts {
+  total: number; executed: number; passed: number; failed: number; skipped: number; todo: number;
+}
+export interface TestEvidence {
+  source: string; status: "valid" | "missing" | "failed"; reason: string;
+  steps: TestCounts[]; reportDigest?: string; reportRef?: string;
+}
+export interface ExpertLocator {
+  sessionId: string; runId: string; pathId: string; taskId: string; role: string;
+  attemptId: string; agentId: string; executionId: string;
+}
+export interface DispatchRecord extends ExpertLocator {
+  startedAt: number; endedAt?: number; route: string; status: string; reused: boolean;
+  tokens?: number; reason?: string;
+}
+export interface ReviewSnapshot {
+  verdict: "ACCEPT" | "REJECT" | "missing" | "invalid"; summary: string; threshold: number;
+  confidence?: number; checks?: ReviewCheck[]; issues?: ReviewIssue[]; commands: string[];
+  files?: Record<string,string>; stage: VerificationStage;
+}
+export interface VerificationCommandRecord {
+  tests?: TestEvidence; purpose?: string;
+  id: string; runId: string; taskId: string; attemptId: string; stage: VerificationStage;
+  command: string; cwd: string; exitCode: number | null; timedOut: boolean; cancelled: boolean;
+  startedAt: number; finishedAt: number; workspaceFingerprint: string; outputRef: string; digest: string;
+}
+export interface WorkerAddress {
+  sessionId: string; runId: string; taskId: string; agentId: string; attemptId: string; questionId: string;
+}
+export type ResumeAction = "answer" | "verify" | "execute" | "repair" | "repair_expert" | "finalize";
+export interface SupervisorMessage {
+  eventId?:string; executionId?:string;
+  kind: "question" | "blocker" | "progress";
+  message: string;
+  category?: "technical" | "contract" | "dependency" | "stage" | "decision" | "permission";
+  ownerTaskId?: string; checkId?: string; location?: string; evidence?: string;
+}
+export interface ExpertAutonomy {
+  version: 4;
+  minutes: number; tokenLimit: number; deadline?: number;
+  reserved: number; approvals: number; interventions: number; recoveries: number;
+  contractRepairs: number; coordinations: number;
+  events: Array<{ seq?: number; stage?: string; attemptId?: string; model?: string; at: number; source: "user" | "scheduler" | "supervisor"; action: string; taskId?: string }>;
+  board: Record<string, { version: string; facts: string[]; cwd: string; source?: string; files?: string[]; commit?: string; checks?: string[]; open?: string[] }>;
+  retries: Record<string, { failures: number; until: number; probes: number }>;
+  parallelObserved?: boolean; deliveryFingerprint?: string; budgetStop?: string; usageUnknown?: boolean;
+  extension?:string; build?: string; cacheWrite?: number; output?: number; cacheRead?: number; input?: number;
+  remainingSession?: number; preflight?: string;
+}
+export interface ResumeExpertRequest {
+  extendBudget?: boolean;
+  sessionId: string; runId: string; taskId: string; pauseId: string; action: ResumeAction;
+  answer?: string; reviewerRoute?: ExpertModelRoute;
+}
+export interface ExpertPause {
+  id: string; reason: "service" | "evidence" | "environment" | "reply" | "defect" | "interrupted" | "storage" | "budget";
+  message: string; action: ResumeAction; at: number;
+}
+export interface ExpertCheckpoint {
+  testPolicy?: TestPolicy; candidate?: boolean; disconnected?: string; continuations?: number;
+  dispatches?: DispatchRecord[]; snapshotVersion?: string; inputVersions?: Record<string,string>;
+  progress?: Record<string, { key: string; repeats: number; interventions: number }>;
+  join?: boolean;
+  coordination?: SupervisorMessage; handled?: string[]; arbitration?: boolean;
+  evidenceRequested?: boolean; recovery?: { reason: string; until: number };
+  writingAgent?: string; lastExecutionId?: string;
+  pendingReview?:{record:SubagentRecord;route:string;at:number;fingerprint:string;attemptId:string;arbitrate:boolean};
+  attemptId?: string; pause?: ExpertPause; question?: WorkerAddress & { text: string; owner: "user" | "supervisor"; answer?: string };
+  stageClarified?: boolean;
+  waitForRepair?: string;
+  repairedFor?: string;
+  workerSummary?: string; diffText?: string; workspaceFingerprint?: string; developmentDone?: boolean;
+  lastSuccess?: "development" | "command" | "review" | "repair" | "integration";
+  serviceRetries?: number; supplements?: number; reviewerReuses?: number; commandReuses?: number;
+  repairs?: number; repairPending?: string; executionRoute?: string; reviewRoute?: ExpertModelRoute; reviewerKey?: string;
+  finalReviewAccepted?: boolean;
+  finalRepair?: {
+    key: string; attemptId: string; agentId?: string; changedFiles: string[];
+    phase: "writing" | "rechecking"; afterAcceptance: boolean; answer?: string;
+  };
+  routeSwitches?: string[]; reviewerLabel?: string; commandRecords?: VerificationCommandRecord[];
+  reviews?: Array<{ id: string; agentId: string; attemptId: string; outputRef: string; digest: string; route: string; at: number; snapshot?: ReviewSnapshot }>;
+  timings?: Array<{ stage: string; start: number; end: number; tokens: number }>;
+}
+export interface ReviewIssue {
+  id: string; severity: "blocker" | "major" | "minor" | "suggestion";
+  description: string; evidence: string; checkId?: string; location?: string;
+}
+export interface RunIssue extends ReviewIssue { taskId: string; resolved: boolean; resolution?: string }
+export interface ReviewCheck {
+  id: string; status: "passed" | "failed" | "unknown"; evidence: string;
+  /** Excerpt of the approved criterion contradicted by a failed check. */
+  requirement?: string;
+}
 export interface ExpertModeConfig {
-  enabled: boolean;
+  defaultEnabled: boolean;
+  reviewerRoute: ExpertModelRoute | null;
+  reviewThreshold: number;
+  reuseReviewer: boolean;
+  reviewerScope?: "path" | "task";
+  reviewerFallback?: boolean;
+  finalRepairLimit: number;
+  runMinutes?: number; runTokenLimit?: number;
   lightRoute: ExpertModelRoute | null;
   expertRoute: ExpertModelRoute | null;
   maxRejections: number;
@@ -573,6 +714,7 @@ export interface ExpertModeConfig {
 }
 
 export type ExpertTaskStatus =
+  | "waiting_reply" | "waiting_service" | "waiting_evidence"
   | "pending"
   | "ready"
   | "running"
@@ -586,6 +728,7 @@ export type ExpertTaskStatus =
 export type ExpertPathStatus = "pending" | "running" | "escalated" | "completed" | "failed" | "cancelled";
 
 export interface ExpertPlanPath {
+  separate?: boolean;
   id: string;
   name: string;
   tier: ExpertTier;
@@ -595,6 +738,7 @@ export interface ExpertPlanPath {
   isJoin?: boolean;
   escalated?: boolean;
   escalatedAtTaskId?: string;
+  workerKey?:string;
   activeAgentId?: string;
   recoveryAgentId?: string;
   worktreePath?: string;
@@ -603,7 +747,7 @@ export interface ExpertPlanPath {
   resolvedModelLabel?: string;
 }
 
-export interface ExpertPlanTask {
+export interface ExpertPlanTask extends ExpertCheckpoint {
   id: string;
   orderIndex: number;
   title: string;
@@ -613,6 +757,11 @@ export interface ExpertPlanTask {
   ownedPaths: string[];
   acceptanceCommand?: string;
   acceptanceCriteria?: string;
+  acceptanceItems?: AcceptanceItem[];
+  confidence?: number;
+  checks?: ReviewCheck[];
+  reviewerId?: string;
+  history?: string[];
   status: ExpertTaskStatus;
   rejections: number;
   maxRejections: number;
@@ -634,6 +783,41 @@ export type ExpertRunStatus =
   | "cancelled";
 
 export interface ExpertRunState {
+  strategy?: {
+    version: 5; protocol: 5; proposed: Record<string,string>; paths: ExpertPlanPath[];
+    reasons: string[]; edges: Array<{from:string; to:string; source:string}>;
+    parallel: boolean; scheduledPeak: number; steps: number; proposal: string;
+    config: ExpertModeConfig;
+  };
+  finalTestPolicy?: TestPolicy;
+  schemaVersion?: 3;
+  autonomy?: ExpertAutonomy;
+  approval?: { at: number; preconditions: string[]; scope: Record<string, string[]> };
+  preconditions?: string[];
+  finalTask?: ExpertPlanTask;
+  pendingChecks?: string[];
+  unavailableRoutes?: Record<string, string>;
+  hadConflicts?: boolean;
+  workspace?: string;
+  plannerRoute?: ExpertModelRoute;
+  lifecycle?: "planning" | "executing" | "waiting" | "delivery";
+  messageId?: string;
+  executionConfig?: ExpertModeConfig;
+  baselineRef?: string;
+  integrationWorktree?: { worktreePath: string; branch: string; refs: string[]; mergedCount?: number; conflicts?: string[]; conflicted?: boolean };
+  finalRepairs?: number;
+  manualFinalRepair?: { pauseId: string; requestedAt: number };
+  manualFinalRepairs?: number;
+  earlierContractRepairs?: NonNullable<ExpertRunState["contractRepair"]>[];
+  contractRepair?: { agentId?: string; owners: string[]; reporters: string[]; completedAt?: number; summary?: string };
+  phase?: "applying" | "integrating" | "repairing" | "reviewing" | "waiting" | "stopping";
+  finalItems?: AcceptanceItem[];
+  finalCommand?: string;
+  exclusions?: string[];
+  issues?: RunIssue[];
+  finalReview?: string;
+  reviewerLabel?: string;
+  usageByAgent?: Record<string, { tokens: number; cost: number; cache?: number; input?: number; write?: number; output?: number; priced?: boolean; costSource?:"estimated"|"reported"|"unknown" }>;
   runId: string;
   sessionId: string;
   planId: string;
@@ -740,6 +924,7 @@ export interface AppBootstrapState {
   pendingQuestions: UserQuestionRequest[];
   pendingPlan: PlanProposal | null;
   expertMode: ExpertModeConfig;
+  expertEnabled: boolean;
   expertRuns: ExpertRunState[];
   piVersion: string;
   onboardingCompleted: boolean;
@@ -763,9 +948,10 @@ export type HostPushEvent =
   | { type: "question_requested"; request: UserQuestionRequest }
   | { type: "question_resolved"; requestId: string }
   | { type: "plan_updated"; plan: PlanProposal | null; planReturnMode?: ExecutionPermissionMode }
-  | { type: "expert_mode_changed"; config: ExpertModeConfig }
+  | { type: "expert_mode_changed"; sessionId: string; enabled: boolean }
+  | { type: "expert_resume_choices"; sessionId: string; runIds: string[] }
   | { type: "expert_run_updated"; run: ExpertRunState }
-  | { type: "expert_runs_replace"; runs: ExpertRunState[] }
+  | { type: "expert_runs_replace"; sessionId: string; runs: ExpertRunState[] }
   | { type: "memory_status_updated"; status: MemoryPipelineStatus }
   | { type: "subagent_event"; event: SubagentWireEvent }
   | { type: "auth_login_event"; event: AuthLoginPushEvent }
@@ -914,6 +1100,8 @@ export interface EulerApi {
   ) => Promise<AppBootstrapState>;
   // Chat & Composer
   sendPrompt: (payload: {
+    revisionRunId?: string;
+    sessionId?: string;
     text: string;
     attachments: AttachmentItem[];
     streamingBehavior?: StreamingBehavior;
@@ -934,7 +1122,8 @@ export interface EulerApi {
   executePlan: (planId: string) => Promise<{ ok: boolean; error?: string; permissionMode?: PermissionMode }>;
   dismissPlan: (planId: string, exitPlanMode?: boolean) => Promise<{ ok: boolean; permissionMode?: PermissionMode }>;
   // Expert Mode (HPD Multi-Agent Orchestration)
-  setExpertModeEnabled: (enabled: boolean) => Promise<ExpertModeConfig>;
+  setImagePin: (sessionId: string, ref: string, enabled: boolean) => Promise<void>;
+  setSessionExpertMode: (sessionId: string, enabled: boolean) => Promise<void>;
   updateExpertModeConfig: (patch: Partial<ExpertModeConfig>) => Promise<ExpertModeConfig>;
   updateExpertPlanPathTier: (
     runId: string,
@@ -943,6 +1132,8 @@ export interface EulerApi {
   ) => Promise<{ ok: boolean; run?: ExpertRunState; error?: string }>;
   executeExpertRun: (runId: string) => Promise<{ ok: boolean; error?: string }>;
   cancelExpertRun: (runId: string) => Promise<{ ok: boolean; error?: string }>;
+  expertEvidence: (request: ExpertLocator & { fileIndex?:number; commandId?:string }) => Promise<{text?:string;error?:string}>;
+  resumeExpertRun: (request: ResumeExpertRequest) => Promise<{ ok: boolean; error?: string }>;
   retryExpertTask: (
     runId: string,
     taskId: string,
@@ -1006,6 +1197,8 @@ export interface EulerApi {
   }) => Promise<SettingsSnapshot>;
   saveModelsJson: (rawJson: string) => Promise<{ ok: boolean; error?: string; models?: ModelItem[] }>;
   // Accounts, OAuth Login, API Keys & Custom Relays
+  getCodexSubscription: (force?: boolean, provider?: string) => Promise<CodexSubscription>;
+  setCodexFast: (enabled: boolean, provider?: string) => Promise<boolean>;
   listProviderAccounts: () => Promise<ProviderAccountItem[]>;
   startProviderLogin: (providerId: string, authType?: "oauth" | "api_key") => Promise<{ ok: boolean; flowId?: string; error?: string }>;
   submitProviderLoginPrompt: (flowId: string, promptId: string, value: string) => Promise<void>;

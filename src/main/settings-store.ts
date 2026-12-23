@@ -22,11 +22,21 @@ interface Preferences {
   pinnedSessions: string[];
   sessionOrder: Record<string, string[]>;
   onboardingCompleted: boolean;
+  imagePins: Record<string, string[]>;
+  sessionModes: Record<string, boolean>;
   expertMode: ExpertModeConfig;
+  codexFast: boolean;
+  openaiFast: boolean;
 }
 
 export const DEFAULT_EXPERT_MODE_CONFIG: ExpertModeConfig = {
-  enabled: false,
+  defaultEnabled: false,
+  reviewerRoute: null,
+  reviewThreshold: 80,
+  reuseReviewer: true, reviewerFallback: true,
+  finalRepairLimit: 2,
+  runMinutes: 120,
+  runTokenLimit: 5_000_000,
   lightRoute: null,
   expertRoute: null,
   maxRejections: 2,
@@ -63,7 +73,15 @@ export function normalizeExpertModeConfig(raw: unknown, base: ExpertModeConfig =
   const obj = asObject(raw);
   if (!obj) return structuredClone(base);
   return {
-    enabled: typeof obj.enabled === "boolean" ? obj.enabled : base.enabled,
+    defaultEnabled: typeof obj.defaultEnabled === "boolean" ? obj.defaultEnabled : typeof obj.enabled === "boolean" ? obj.enabled : base.defaultEnabled,
+    reviewThreshold: clampInt(obj.reviewThreshold, base.reviewThreshold, 0, 100),
+    runMinutes: clampInt(obj.runMinutes, base.runMinutes ?? 120, 5, 1440),
+    runTokenLimit: clampInt(obj.runTokenLimit, base.runTokenLimit ?? 5_000_000, 10000, 100_000_000),
+    finalRepairLimit: clampInt(obj.finalRepairLimit, base.finalRepairLimit, 0, 2),
+    reviewerRoute: obj.reviewerRoute === undefined ? base.reviewerRoute : sanitizeExpertRoute(obj.reviewerRoute),
+    reviewerFallback: typeof obj.reviewerFallback === "boolean" ? obj.reviewerFallback : base.reviewerFallback,
+    reviewerScope: obj.reviewerScope==="task"?"task":"path",
+    reuseReviewer: typeof obj.reuseReviewer === "boolean" ? obj.reuseReviewer : base.reuseReviewer,
     lightRoute: obj.lightRoute === null ? null : (obj.lightRoute !== undefined ? sanitizeExpertRoute(obj.lightRoute) : base.lightRoute),
     expertRoute: obj.expertRoute === null ? null : (obj.expertRoute !== undefined ? sanitizeExpertRoute(obj.expertRoute) : base.expertRoute),
     maxRejections: obj.maxRejections !== undefined ? clampInt(obj.maxRejections, base.maxRejections, 0, 5) : base.maxRejections,
@@ -211,7 +229,12 @@ export class SettingsStore {
       onboardingCompleted: typeof saved.onboardingCompleted === "boolean"
         ? saved.onboardingCompleted
         : (hasPrefsFile && hadSavedWorkspaces),
+      imagePins: Object.fromEntries(Object.entries(asObject(saved.imagePins) ?? {})
+        .filter(([,refs]) => Array.isArray(refs) && refs.every(r=>typeof r==="string"))) as Record<string,string[]>,
+      sessionModes: Object.fromEntries(Object.entries(asObject(saved.sessionModes) ?? {}).filter(([, v]) => typeof v === "boolean")) as Record<string, boolean>,
       expertMode: normalizeExpertModeConfig(saved.expertMode, DEFAULT_EXPERT_MODE_CONFIG),
+      codexFast: saved.codexFast === true,
+      openaiFast: saved.openaiFast === true,
     };
   }
 
@@ -290,8 +313,12 @@ export class SettingsStore {
       if (filtered.length !== list.length) orderChanged = true;
       nextOrder[key] = filtered;
     }
-    if (nextPinned.length !== this.prefs.pinnedSessions.length || orderChanged) {
-      this.savePreferences({ pinnedSessions: nextPinned, sessionOrder: nextOrder });
+    if (nextPinned.length !== this.prefs.pinnedSessions.length || orderChanged || this.imagePins(sessionId).length || this.sessionMode(sessionId) !== undefined) {
+      const sessionModes = { ...this.prefs.sessionModes };
+      delete sessionModes[sessionId];
+      const imagePins = {...this.prefs.imagePins};
+      delete imagePins[sessionId];
+      this.savePreferences({ pinnedSessions: nextPinned, sessionOrder: nextOrder, sessionModes, imagePins });
     }
   }
 
@@ -317,14 +344,37 @@ export class SettingsStore {
     Object.assign(this.prefs, next);
   }
 
+  imagePins(id: string): string[] {
+    return Array.isArray(this.prefs.imagePins[id]) ? [...this.prefs.imagePins[id]] : [];
+  }
+  saveImagePins(id: string, refs: string[]) {
+    const imagePins = {...this.prefs.imagePins, [id]: refs};
+    if (!refs.length) delete imagePins[id];
+    this.savePreferences({imagePins});
+  }
+
+  get codexFast(): boolean { return this.prefs.codexFast; }
+  fastFor(provider: string) {
+    return provider === "openai" ? this.prefs.openaiFast : provider === "openai-codex" && this.prefs.codexFast;
+  }
+  setCodexFast(enabled: boolean, provider = "openai-codex") {
+    if (provider === "openai") {
+      if (this.prefs.openaiFast !== enabled) this.savePreferences({openaiFast:enabled});
+      return;
+    }
+    if (this.prefs.codexFast !== enabled) this.savePreferences({ codexFast: enabled });
+  }
+
   get expertMode(): ExpertModeConfig {
     return structuredClone(this.prefs.expertMode);
   }
 
-  setExpertModeEnabled(enabled: boolean): ExpertModeConfig {
-    const next = normalizeExpertModeConfig({ enabled }, this.prefs.expertMode);
-    this.savePreferences({ expertMode: next });
-    return structuredClone(next);
+  sessionMode(id: string): boolean | undefined {
+    return Object.hasOwn(this.prefs.sessionModes, id) ? this.prefs.sessionModes[id] : undefined;
+  }
+
+  setSessionMode(id: string, enabled: boolean): void {
+    if (this.sessionMode(id) !== enabled) this.savePreferences({ sessionModes: { ...this.prefs.sessionModes, [id]: enabled } });
   }
 
   updateExpertModeConfig(patch: Partial<ExpertModeConfig>): ExpertModeConfig {
@@ -653,12 +703,15 @@ export class SettingsStore {
     if (!source) throw new Error("Enter a Pi package source.");
     await settingsManager.flush();
     await settingsManager.reload();
-    const manager = new pi.DefaultPackageManager({ cwd, agentDir: this.agentDir, settingsManager, commandOutput: "capture" });
+    // Persist edits against the original config, without the desktop-only package selection.
+    const persisted = pi.SettingsManager.create(cwd, this.agentDir, { projectTrusted: settingsManager.isProjectTrusted() });
+    const manager = new pi.DefaultPackageManager({ cwd, agentDir: this.agentDir, settingsManager: persisted, commandOutput: "capture" });
     if (install) await manager.installAndPersist(source);
     else if (!await manager.removeAndPersist(source)) throw new Error(`Package is not configured: ${source}`);
-    await settingsManager.flush();
-    const [failure] = settingsManager.drainErrors();
+    await persisted.flush();
+    const [failure] = persisted.drainErrors();
     if (failure) throw failure.error;
+    await settingsManager.reload();
     return this.getPackages();
   }
 }

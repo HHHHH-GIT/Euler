@@ -20,7 +20,7 @@ export interface RuntimePaths {
   agentDir: string;
   /** Directory containing bundled or external Pi kernel (`releases/<ver>/node_modules` or `node_modules`). */
   piRuntimeDir: string;
-  /** Bundled pi-hybrid-subagents package directory when running in portable/installed mode. */
+  /** The matching subagent package for this build (repository or portable runtime). */
   bundledSubagentsDir?: string;
   /** Electron userData dir (prefs.json, logs). */
   userDataDir: string;
@@ -43,6 +43,7 @@ export interface ResolveRuntimePathsOptions {
   env?: NodeJS.ProcessEnv;
   homeDir?: string;
   cwd?: string;
+  devAppDir?: string;
 }
 
 function tryReadMarker(dir: string): InstallRootMarker | undefined {
@@ -152,7 +153,7 @@ export function resolveRuntimePaths(options?: ResolveRuntimePathsOptions): Runti
   const baseTemp = devBaseTempOverride
     ? resolve(devBaseTempOverride)
     : join(agentDir, "desktop-data");
-  const repoSubagents = join(cwd, "packages", "pi-hybrid-subagents");
+  const repoSubagents = join(options?.devAppDir ?? cwd, "packages", "pi-hybrid-subagents");
 
   return {
     mode: "dev",
@@ -205,7 +206,7 @@ export function applyRuntimePathsToProcess(paths: RuntimePaths): void {
   process.env.TMPDIR = paths.tempDir;
   process.env.npm_config_cache = paths.npmCacheDir;
 
-  if (paths.bundledSubagentsDir) {
+  if (paths.mode === "portable" && paths.bundledSubagentsDir) {
     ensurePortableSubagentsPackage(paths.agentDir, paths.bundledSubagentsDir);
   }
 }

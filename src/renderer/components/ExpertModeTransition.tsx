@@ -1,185 +1,125 @@
-import React, { useEffect, useId, useState } from "react";
-import type { ThemeMode } from "@shared/ipc";
-import { EulerLogo } from "./EulerLogo";
+import React, { useEffect, useId } from "react";
+import { EULER_ARCS } from "./EulerLogo";
 
-export interface ExpertModeTransitionProps {
-  /** Monotonically incremented each time Expert Mode is toggled ON. 0 = do not play. */
-  triggerKey: number;
-  theme: ThemeMode;
-  reducedMotion?: boolean;
+// The five original half-turns in drawing order. Rear turns are painted first.
+const pigment = [
+  ["#35dec5", "#10afe1", "#296afa", "#3732a4"],
+  ["#3732a4", "#192567", "#265acc", "#47c9fc"],
+  ["#47c9fc", "#5787ff", "#8662f3", "#6826a7"],
+  ["#6826a7", "#331b76", "#7241cb", "#b981fa"],
+  ["#b981fa", "#dc6fc4", "#ff8276", "#ffbd68"],
+];
+
+// Offset the logo's samples along their normals to give the strip a tapered
+// cross-section. Smooth the edges with quadratic midpoints at display scale.
+function ribbon(arc: string, index: number) {
+  const points = arc
+    .slice(1)
+    .split("L")
+    .map((pair) => pair.split(",").map(Number));
+  const last = points.length - 1;
+  const edge = (side: number) =>
+    points.map(([x, y], i) => {
+      const [a, b] = points[Math.max(0, i - 1)],
+        [c, d] = points[Math.min(last, i + 1)];
+      const t = i / last;
+      const tip = index === 0 ? Math.min(1, t * 2.4) : index === 4 ? Math.min(1, (1 - t) * 2.4) : 1;
+      const width = (1.25 + (index % 2 ? 0.28 : 1.82) * Math.sin(Math.PI * t)) * (0.07 + 0.93 * tip);
+      const length = Math.hypot(c - a, d - b);
+      const k = (side * width) / length;
+      const join = (i === 0 && index ? -0.28 : i === last && index < 4 ? 0.28 : 0) / length;
+      return [x - (d - b) * k + (c - a) * join, y + (c - a) * k + (d - b) * join];
+    });
+  function smooth(p: number[][]) {
+    const n = (v: number) => v.toFixed(3);
+    let path = `${n(p[0][0])},${n(p[0][1])}`;
+    for (let i = 1; i < last; i++) {
+      const [x, y] = p[i];
+      path += `Q${n(x)},${n(y)} ${n((x + p[i + 1][0]) / 2)},${n((y + p[i + 1][1]) / 2)}`;
+    }
+    return `${path}L${n(p[last][0])},${n(p[last][1])}`;
+  }
+  const strip = (u: number, v: number) => `M${smooth(edge(u))}L${smooth(edge(v).reverse())}Z`;
+  return {
+    body: strip(-1, 1),
+    shade: strip(0.38, 1),
+    facet: strip(-0.96, -0.42),
+    rim: strip(-0.83, -0.72),
+    thread: `M${smooth(edge(1.36))}`,
+  };
+}
+const bands = EULER_ARCS.map(ribbon);
+
+export function EulerCurve() {
+  const id = useId().replace(/:/g, "");
+  return (
+    <svg viewBox="14 20 72 60" fill="none" aria-hidden="true">
+      <defs>
+        {EULER_ARCS.map((arc, i) => {
+          const [x1, y1] = arc.slice(1).split("L")[0].split(",");
+          const [x2, y2] = arc.split("L").at(-1)!.split(",");
+          return (
+            <React.Fragment key={i}>
+              <linearGradient id={`${id}-ink-${i}`} gradientUnits="userSpaceOnUse" x1={x1} y1={y1} x2={x2} y2={y2}>
+                {pigment[i].map((color, j) => (
+                  <stop key={color} offset={j / 3} stopColor={color} />
+                ))}
+              </linearGradient>
+              <mask id={`${id}-draw-${i}`} maskUnits="userSpaceOnUse" x="10" y="15" width="80" height="70">
+                <path
+                  className="ribbon-reveal"
+                  d={arc}
+                  stroke="white"
+                  strokeWidth="11"
+                  pathLength="1"
+                  strokeDasharray="1.05 1.3"
+                  strokeLinecap="round"
+                  style={{ animationDelay: `${i * 91}ms` }}
+                />
+              </mask>
+            </React.Fragment>
+          );
+        })}
+      </defs>
+      {[3, 1, 4, 2, 0].map((i) => {
+        const band = bands[i];
+        const ink = `url(#${id}-ink-${i})`;
+        return (
+          <g key={i} mask={`url(#${id}-draw-${i})`}>
+            <path d={band.body} fill={ink} stroke={ink} strokeWidth=".12" />
+            <path d={band.shade} fill="#161553" opacity=".2" />
+            <path d={band.facet} fill="white" opacity=".23" />
+            <path d={band.rim} fill="white" opacity=".68" />
+            {i % 2 === 0 && <path d={band.thread} stroke={ink} strokeWidth=".19" opacity=".74" />}
+          </g>
+        );
+      })}
+    </svg>
+  );
 }
 
-/**
- * Brief (~860ms) non-blocking GPU-composited Aurora Helix entrance animation
- * played when entering Euler Expert Mode. Palette is drawn directly from
- * AuroraBackdrop so Light and Dark themes remain calm and cohesive.
- */
-export const ExpertModeTransition: React.FC<ExpertModeTransitionProps> = ({
+export function ExpertModeTransition({
   triggerKey,
-  theme,
-  reducedMotion = false,
-}) => {
-  const [activeKey, setActiveKey] = useState<number>(0);
-  const uid = useId().replace(/:/g, "");
-
+  reducedMotion,
+  onFinish,
+}: {
+  triggerKey: number;
+  reducedMotion: boolean;
+  onFinish: () => void;
+}) {
   useEffect(() => {
-    if (triggerKey <= 0) return;
-    setActiveKey(triggerKey);
-    const duration = reducedMotion ? 320 : 880;
-    const timer = window.setTimeout(() => {
-      setActiveKey(0);
-    }, duration);
-    return () => window.clearTimeout(timer);
-  }, [triggerKey, reducedMotion]);
-
-  if (activeKey === 0) return null;
-
-  const isDark = theme === "dark";
-
-  if (reducedMotion) {
-    return (
-      <div
-        key={`expert-reduced-${activeKey}`}
-        data-testid="expert-mode-transition"
-        aria-hidden="true"
-        className="pointer-events-none fixed inset-0 z-[70] flex items-start justify-center"
-      >
-        <div
-          className="h-[3px] w-full"
-          style={{
-            background: isDark
-              ? "linear-gradient(90deg, transparent, #38bdf8, #818cf8, #a78bfa, transparent)"
-              : "linear-gradient(90deg, transparent, #38bdf8, #6366f1, #8b5cf6, transparent)",
-            opacity: 0.85,
-          }}
-        />
-      </div>
-    );
-  }
-
+    if (!triggerKey) return;
+    if (reducedMotion || matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      onFinish();
+      return;
+    }
+    const timer = setTimeout(onFinish, 1100);
+    return () => clearTimeout(timer);
+  }, [triggerKey, reducedMotion, onFinish]);
+  if (!triggerKey || reducedMotion) return null;
   return (
-    <div
-      key={`expert-enter-${activeKey}`}
-      data-testid="expert-mode-transition"
-      aria-hidden="true"
-      className="euler-expert-veil pointer-events-none fixed inset-0 z-[70] flex items-center justify-center overflow-hidden select-none"
-      style={{
-        background: isDark
-          ? "radial-gradient(circle at 50% 48%, rgba(30, 58, 138, 0.22) 0%, rgba(15, 17, 22, 0.28) 55%, rgba(15, 17, 22, 0.06) 100%)"
-          : "radial-gradient(circle at 50% 48%, rgba(191, 219, 254, 0.34) 0%, rgba(255, 255, 255, 0.24) 55%, rgba(255, 255, 255, 0.04) 100%)",
-      }}
-    >
-      {/* Sweeping silk aurora ribbon matching Welcome AuroraBackdrop hues */}
-      <svg
-        viewBox="0 0 1440 900"
-        preserveAspectRatio="none"
-        className="euler-expert-ribbon-sweep absolute inset-[-12%] h-[124%] w-[124%]"
-        style={{ filter: "blur(56px)" }}
-      >
-        <defs>
-          <linearGradient id={`${uid}-sweep-1`} x1="0%" y1="30%" x2="100%" y2="70%">
-            <stop offset="0%" stopColor={isDark ? "#1d4ed8" : "#60a5fa"} stopOpacity="0.06" />
-            <stop offset="36%" stopColor={isDark ? "#2563eb" : "#38bdf8"} stopOpacity={isDark ? "0.56" : "0.62"} />
-            <stop offset="68%" stopColor={isDark ? "#6366f1" : "#818cf8"} stopOpacity={isDark ? "0.52" : "0.52"} />
-            <stop offset="100%" stopColor={isDark ? "#0ea5e9" : "#67e8f9"} stopOpacity="0.08" />
-          </linearGradient>
-          <linearGradient id={`${uid}-sweep-2`} x1="100%" y1="20%" x2="0%" y2="80%">
-            <stop offset="0%" stopColor={isDark ? "#7c3aed" : "#a78bfa"} stopOpacity="0.05" />
-            <stop offset="48%" stopColor={isDark ? "#8b5cf6" : "#c084fc"} stopOpacity={isDark ? "0.42" : "0.44"} />
-            <stop offset="100%" stopColor={isDark ? "#38bdf8" : "#67e8f9"} stopOpacity="0.06" />
-          </linearGradient>
-        </defs>
-        <path
-          d="M -120 420 C 240 240, 560 560, 920 340 C 1180 180, 1380 280, 1580 200 L 1580 430 C 1300 540, 1080 390, 820 530 C 480 710, 180 440, -120 620 Z"
-          fill={`url(#${uid}-sweep-1)`}
-        />
-        <path
-          d="M -100 590 C 280 680, 620 380, 980 510 C 1220 600, 1410 460, 1580 510 L 1580 690 C 1320 640, 1120 770, 840 650 C 500 510, 220 770, -100 710 Z"
-          fill={`url(#${uid}-sweep-2)`}
-        />
-      </svg>
-
-      {/* Expanding precision Euler orbital helix ring */}
-      <svg
-        width="320"
-        height="320"
-        viewBox="0 0 320 320"
-        fill="none"
-        className="euler-expert-ring-expand absolute"
-      >
-        <defs>
-          <linearGradient id={`${uid}-ring`} x1="20" y1="20" x2="300" y2="300" gradientUnits="userSpaceOnUse">
-            <stop offset="0%" stopColor={isDark ? "#38bdf8" : "#2563eb"} stopOpacity="0.1" />
-            <stop offset="42%" stopColor={isDark ? "#60a5fa" : "#38bdf8"} stopOpacity="0.85" />
-            <stop offset="72%" stopColor={isDark ? "#818cf8" : "#6366f1"} stopOpacity="0.78" />
-            <stop offset="100%" stopColor={isDark ? "#a78bfa" : "#8b5cf6"} stopOpacity="0.08" />
-          </linearGradient>
-        </defs>
-        <circle
-          cx="160"
-          cy="160"
-          r="98"
-          stroke={`url(#${uid}-ring)`}
-          strokeWidth="1.5"
-          strokeDasharray="6 6"
-          opacity="0.75"
-        />
-        <ellipse
-          cx="160"
-          cy="160"
-          rx="124"
-          ry="56"
-          transform="rotate(-24 160 160)"
-          stroke={`url(#${uid}-ring)`}
-          strokeWidth="1.75"
-          opacity="0.85"
-        />
-        <ellipse
-          cx="160"
-          cy="160"
-          rx="124"
-          ry="56"
-          transform="rotate(34 160 160)"
-          stroke={`url(#${uid}-ring)`}
-          strokeWidth="1.25"
-          opacity="0.55"
-        />
-      </svg>
-
-      {/* Center calm glass emblem */}
-      <div
-        className="euler-expert-badge-pop relative flex items-center gap-3 rounded-2xl border px-5 py-3"
-        style={{
-          background: isDark ? "rgba(24, 26, 31, 0.84)" : "rgba(255, 255, 255, 0.88)",
-          borderColor: isDark ? "rgba(129, 140, 248, 0.34)" : "rgba(59, 130, 246, 0.24)",
-          backdropFilter: "blur(18px)",
-          WebkitBackdropFilter: "blur(18px)",
-          boxShadow: isDark
-            ? "0 18px 46px -12px rgba(0, 0, 0, 0.65), 0 0 28px -6px rgba(56, 189, 248, 0.24)"
-            : "0 18px 42px -12px rgba(37, 99, 235, 0.18), 0 0 24px -6px rgba(129, 140, 248, 0.2)",
-        }}
-      >
-        <EulerLogo size={28} />
-        <div className="flex flex-col">
-          <div className="flex items-center gap-2">
-            <span className="text-[14px] font-semibold tracking-tight text-[var(--text-primary)]">
-              Expert Mode
-            </span>
-            <span
-              className="rounded-full px-1.5 py-[1px] text-[10.5px] font-medium"
-              style={{
-                background: isDark ? "rgba(56, 189, 248, 0.16)" : "rgba(37, 99, 235, 0.1)",
-                color: isDark ? "#7dd3fc" : "#2563eb",
-              }}
-            >
-              DAG 并行编排
-            </span>
-          </div>
-          <span className="mt-0.5 text-[11.5px] text-[var(--text-muted)]">
-            先调研规划 · 后并行验收 · 一次交付
-          </span>
-        </div>
-      </div>
+    <div key={triggerKey} className="expert-curve" aria-hidden="true">
+      <EulerCurve />
     </div>
   );
-};
+}

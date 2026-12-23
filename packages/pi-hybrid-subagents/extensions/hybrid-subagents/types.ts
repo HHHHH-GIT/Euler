@@ -116,6 +116,8 @@ export interface WatchdogReport {
 }
 
 export interface SupervisorNote {
+	category?: "technical" | "contract" | "dependency" | "stage" | "decision" | "permission";
+	ownerTaskId?: string; checkId?: string; location?: string; evidence?: string;
 	timestamp: string;
 	kind: "question" | "blocker" | "progress";
 	message: string;
@@ -146,6 +148,10 @@ export interface AgentRecord {
 	updatedAt: number;
 	completedAt?: number;
 	lastSummary: string;
+	resultRef?: string;
+  resultDigest?:string;contextLimit?:number;
+	executionId?: string;
+	managedByHpd?: boolean;
 	lastError?: string;
 	watchdog?: WatchdogReport;
 	fileArtifacts?: SubagentFileArtifact[];
@@ -161,12 +167,12 @@ export interface SubagentToolImage {
 	path?: string;
 }
 
-export type PersistedTimelineBlock =
+export type PersistedTimelineBlock = {executionId?:string} & (
 	| {
 		kind: "user_message";
 		id: string;
 		text: string;
-		sender: "parent" | "user";
+		sender: "parent" | "user" | "scheduler";
 		delivery?: "initial" | "steer" | "followUp";
 		attachments?: SubagentAttachmentMeta[];
 		timestamp: number;
@@ -195,7 +201,7 @@ export type PersistedTimelineBlock =
 		kind: "text";
 		id: string;
 		text: string;
-	};
+	});
 
 export interface HistoricalSubagentEntry {
 	record: AgentRecord;
@@ -290,10 +296,11 @@ export function createDefaultConfig(): HybridSubagentsConfig {
 export const SUBAGENT_STREAM_EVENT = "hybrid-subagents:event";
 export const SUBAGENT_CONTROL_EVENT = "hybrid-subagents:control";
 
-export type SubagentStreamEvent =
+export type SubagentStreamEvent = {executionId?:string} & (
 	| { type: "agent_spawned"; agentId: string; timestamp: number; record: AgentRecord }
 	| {
 		type: "status";
+		executionId?: string;
 		agentId: string;
 		timestamp: number;
 		status: ChildStatus;
@@ -313,7 +320,7 @@ export type SubagentStreamEvent =
 		timestamp: number;
 		itemId: string;
 		text: string;
-		sender: "parent" | "user";
+		sender: "parent" | "user" | "scheduler";
 		delivery?: "initial" | "steer" | "followUp";
 		attachments?: SubagentAttachmentMeta[];
 	}
@@ -323,9 +330,9 @@ export type SubagentStreamEvent =
 	| { type: "tool_output_delta"; agentId: string; timestamp: number; callId: string; delta: string }
 	| { type: "tool_end"; agentId: string; timestamp: number; callId: string; toolName: string; result: string; isError: boolean; images?: SubagentToolImage[] }
 	| { type: "usage"; agentId: string; timestamp: number; usage: UsageTotals }
-	| { type: "supervisor_note"; agentId: string; timestamp: number; note: SupervisorNote }
+	| { type: "supervisor_note"; executionId?: string; agentId: string; timestamp: number; note: SupervisorNote }
 	| { type: "error"; agentId: string; timestamp: number; error: string }
-	| { type: "run_end"; agentId: string; timestamp: number; record: AgentRecord };
+	| { type: "run_end"; agentId: string; timestamp: number; record: AgentRecord });
 
 export type SubagentControlRequest =
 	| {
@@ -362,10 +369,12 @@ export type SubagentControlRequest =
 	| { action: "stop"; agentId?: string; all?: boolean; cleanupWorktree?: boolean; reply: (result: { ok: boolean; notes?: string[]; error?: string }) => void }
 	| {
 		action: "send";
+		expectedExecutionId?: string;
 		agentId: string;
 		message: string;
 		delivery?: "followUp" | "steer";
-		sender?: "parent" | "user";
+		sender?: "parent" | "user" | "scheduler";
+		checkRunBudget?: () => string | undefined;
 		tokenBudget?: number;
 		maxTurns?: number;
 		attachments?: SubagentAttachmentMeta[];
@@ -396,6 +405,7 @@ export type SubagentControlRequest =
 			thinking?: ThinkingLevel;
 			cwd?: string;
 			maxTurns?: number;
+			checkRunBudget?: () => string | undefined;
 			tokenBudget?: number;
 			silentMailbox?: boolean;
 		};
@@ -409,7 +419,7 @@ export type SubagentControlRequest =
 			maxConcurrent?: number;
 			maxAutoRenewals?: number;
 		};
-		reply: (result: { ok: boolean; budget?: unknown; error?: string }) => void;
+		reply: (result: { ok: boolean; budget?: unknown; expertProtocol?: number; error?: string }) => void;
 	};
 
 export function emptyUsage(): UsageTotals {

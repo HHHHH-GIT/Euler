@@ -15,7 +15,6 @@ import {
   Search,
   Server,
   ShieldCheck,
-  Sparkles,
   X,
 } from "lucide-react";
 import type {
@@ -723,7 +722,6 @@ export function ModelSetupStep({
               <div className="rounded-[15px] border border-[var(--border-subtle)] bg-[var(--bg-surface)]/95 p-4 space-y-2.5">
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-2">
-                    <Sparkles className="h-4 w-4 text-[var(--accent)]" />
                     <span className="text-[13.5px] font-semibold text-[var(--text-primary)]">
                       该厂商支持的模型（{apiKeyProviderModels.length}）
                     </span>

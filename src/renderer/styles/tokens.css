@@ -381,216 +381,158 @@ body,
   display: none;
 }
 
-/* ============================================================================
-   Euler Expert Mode — Cohesive Aurora Silk Border, Entrance & DAG Animations
-   ============================================================================ */
-
-@property --euler-beam-angle {
-  syntax: "<angle>";
-  initial-value: 120deg;
-  inherits: false;
+/* Conversation controls */
+.composer-shell { container-type:inline-size; }
+.expert-switch, .fold-title { display:flex; align-items:center; gap:7px; min-height:30px; font-size:13px; color:var(--text-secondary); }
+.expert-switch { flex:none; padding:0 5px; white-space:nowrap; border-radius:7px; }
+.expert-switch span { width:26px; height:15px; background:var(--text-faint); border-radius:10px; padding:2px; }
+.expert-switch span::after { content:''; display:block; width:11px; height:11px; border-radius:100%; background:white; }
+.expert-switch[aria-checked=true] span { background:var(--accent); }
+.expert-switch[aria-checked=true] span::after { transform:translateX(11px); }
+.composer-add { position:absolute; bottom:calc(100% + 8px); left:0; width:min(280px, 94cqw); max-height:min(360px,55vh); display:flex; flex-direction:column; padding:5px; z-index:55; border:1px solid var(--border-default); background:var(--bg-popover); box-shadow:var(--shadow-popover); border-radius:12px; color:var(--text-primary); font-size:13px; }
+.composer-add button { display:flex; align-items:center; justify-content:space-between; gap:8px; min-height:34px; width:100%; padding:5px 10px; border-radius:7px; }
+.composer-add input { margin:4px; padding:6px 8px; border:1px solid var(--border-default); border-radius:6px; }
+.composer-add button:hover, .composer-add button:focus-visible, .expert-switch:hover { background:var(--bg-hover); }
+.composer-tools > div:last-child { flex-shrink:0; }
+@container (max-width: 580px) {
+  .composer-tools .composer-model-menu { left:auto; right:0; max-width:calc(100cqw - 24px); }
 }
-
-@keyframes euler-beam-orbit {
-  0% { --euler-beam-angle: 0deg; }
-  100% { --euler-beam-angle: 360deg; }
+@container (max-width: 455px) {
+  .composer-shell .composer-tools { flex-wrap:wrap; gap:2px; }
+  .composer-tools > div:first-child { width:100%; }
+  .composer-tools > div:first-child > div:last-child { flex:1; }
+  .composer-tools > div:last-child { margin-left:auto; }
 }
-
-.euler-expert-composer {
-  position: relative;
-  border-radius: 15.5px;
-  padding: 1.5px;
-  background: conic-gradient(
-    from var(--euler-beam-angle),
-    rgba(96, 165, 250, 0.24) 0deg,
-    rgba(56, 189, 248, 0.72) 52deg,
-    rgba(129, 140, 248, 0.78) 118deg,
-    rgba(167, 139, 250, 0.42) 172deg,
-    rgba(220, 221, 227, 0.55) 235deg,
-    rgba(103, 232, 249, 0.62) 300deg,
-    rgba(96, 165, 250, 0.24) 360deg
-  );
-  animation: euler-beam-orbit 9s linear infinite;
-  box-shadow:
-    0 2px 14px -4px rgba(59, 130, 246, 0.16),
-    0 0 0 1px rgba(99, 102, 241, 0.06);
-  transition: box-shadow 220ms var(--ease-out);
+.expert-curve {
+  position:absolute; inset:0; z-index:30; pointer-events:none; display:grid; place-items:center;
+  container-type:size; animation:curve-fade 1060ms ease both;
 }
-
-.euler-expert-composer:focus-within {
-  box-shadow:
-    0 6px 24px -6px rgba(59, 130, 246, 0.26),
-    0 0 0 1px rgba(99, 102, 241, 0.14);
+.expert-curve::before {
+  content:""; position:absolute; inset:0;
+  background:radial-gradient(ellipse closest-side, var(--bg-canvas) 57%, transparent 100%);
+  backdrop-filter:blur(7px);
+  mask-image:radial-gradient(ellipse closest-side, black 60%, transparent);
 }
-
-:root[data-theme="dark"] .euler-expert-composer {
-  background: conic-gradient(
-    from var(--euler-beam-angle),
-    rgba(37, 99, 235, 0.28) 0deg,
-    rgba(56, 189, 248, 0.76) 54deg,
-    rgba(99, 102, 241, 0.82) 122deg,
-    rgba(139, 92, 246, 0.54) 182deg,
-    rgba(45, 49, 59, 0.75) 244deg,
-    rgba(14, 165, 233, 0.68) 304deg,
-    rgba(37, 99, 235, 0.28) 360deg
-  );
-  box-shadow:
-    0 4px 20px -6px rgba(37, 99, 235, 0.34),
-    0 0 0 1px rgba(99, 102, 241, 0.16);
+.expert-curve svg {
+  width:min(380px, 78cqw, 91cqh); overflow:visible;
+  animation:curve-settle 1060ms cubic-bezier(.2,.75,.2,1) both;
 }
-
-:root[data-theme="dark"] .euler-expert-composer:focus-within {
-  box-shadow:
-    0 8px 28px -6px rgba(56, 189, 248, 0.36),
-    0 0 0 1px rgba(129, 140, 248, 0.26);
+.ribbon-reveal { animation:curve-draw 107ms linear both; }
+@keyframes curve-draw { from { stroke-dashoffset:1.18; } to { stroke-dashoffset:0; } }
+@keyframes curve-fade { 0%,100% { opacity:0; } 14%,72% { opacity:1; } }
+@keyframes curve-settle {
+  0% {transform:translate(-4%,4%) rotate(-8deg) scale(.86)}
+  56% {transform:translate(0,0) rotate(0) scale(1)}
+  74% {transform:scale(1.01)}
+  100% {transform:translate(1%,-1%) scale(1.055)}
 }
-
-:root[data-reduced-motion="true"] .euler-expert-composer {
-  animation: none;
-  background: linear-gradient(
-    135deg,
-    rgba(56, 189, 248, 0.52),
-    rgba(129, 140, 248, 0.56),
-    rgba(167, 139, 250, 0.44)
-  );
+:root[data-reduced-motion=true] .expert-curve {display:none}
+.reading-jump { position:absolute; z-index:20; left:50%; transform:translateX(-50%); bottom:12px; background:var(--bg-popover); color:var(--text-secondary); border:1px solid var(--border-default); padding:5px 12px; box-shadow:var(--shadow-popover); font-size:13px; border-radius:16px; white-space:nowrap; }
+.fold-title { max-width:100%; text-align:left; }
+.fold-title:hover { color:var(--text-primary); }
+.expert-review-settings > div {
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  flex-wrap:wrap;
+  min-height:64px;
+  gap:12px 16px;
+  padding:12px 16px;
+  font-size:13.5px;
+  font-weight:500;
+  color:var(--text-primary);
 }
-
-/* Expert Mode activation entrance transition (GPU transform + opacity only) */
-@keyframes euler-expert-veil-fade {
-  0% { opacity: 0; }
-  22% { opacity: 1; }
-  74% { opacity: 1; }
-  100% { opacity: 0; }
-}
-
-@keyframes euler-expert-ribbon-sweep {
-  0% {
-    opacity: 0;
-    transform: translate3d(-18%, 12%, 0) scale(0.96) rotate(-5deg);
-  }
-  28% {
-    opacity: 0.92;
-  }
-  72% {
-    opacity: 0.72;
-  }
-  100% {
-    opacity: 0;
-    transform: translate3d(16%, -10%, 0) scale(1.08) rotate(3deg);
-  }
-}
-
-@keyframes euler-expert-ring-expand {
-  0% {
-    opacity: 0;
-    transform: scale(0.74) rotate(-22deg);
-  }
-  28% {
-    opacity: 0.95;
-  }
-  75% {
-    opacity: 0.55;
-  }
-  100% {
-    opacity: 0;
-    transform: scale(1.38) rotate(16deg);
-  }
-}
-
-@keyframes euler-expert-badge-pop {
-  0% {
-    opacity: 0;
-    transform: translate3d(0, 8px, 0) scale(0.96);
-  }
-  24% {
-    opacity: 1;
-    transform: translate3d(0, 0, 0) scale(1);
-  }
-  74% {
-    opacity: 1;
-    transform: translate3d(0, 0, 0) scale(1);
-  }
-  100% {
-    opacity: 0;
-    transform: translate3d(0, -6px, 0) scale(0.98);
-  }
-}
-
-.euler-expert-veil {
-  animation: euler-expert-veil-fade 860ms var(--ease-out) forwards;
-}
-
-.euler-expert-ribbon-sweep {
-  animation: euler-expert-ribbon-sweep 860ms var(--ease-out) forwards;
-  will-change: transform, opacity;
-}
-
-.euler-expert-ring-expand {
-  animation: euler-expert-ring-expand 860ms var(--ease-out) forwards;
-  will-change: transform, opacity;
-}
-
-.euler-expert-badge-pop {
-  animation: euler-expert-badge-pop 860ms var(--ease-out) forwards;
-  will-change: transform, opacity;
-}
-
-/* DAG Node Running / Verifying Animations */
-@keyframes euler-dag-ring-pulse {
-  0% {
-    transform: scale(1);
-    opacity: 0.72;
-  }
-  70% {
-    transform: scale(1.34);
-    opacity: 0;
-  }
-  100% {
-    transform: scale(1.34);
-    opacity: 0;
-  }
-}
-
-@keyframes euler-dag-spin {
-  from { transform: rotate(0deg); }
-  to { transform: rotate(360deg); }
-}
-
-@keyframes euler-dag-edge-flow {
-  from { stroke-dashoffset: 24; }
-  to { stroke-dashoffset: 0; }
-}
-
-.euler-dag-pulse {
-  transform-box: fill-box;
-  transform-origin: center;
-  animation: euler-dag-ring-pulse 1.75s cubic-bezier(0.22, 1, 0.36, 1) infinite;
-}
-
-.euler-dag-spin {
-  transform-box: fill-box;
-  transform-origin: center;
-  animation: euler-dag-spin 2.8s linear infinite;
-}
-
-.euler-dag-edge-active {
-  stroke-dasharray: 6 6;
-  animation: euler-dag-edge-flow 1.2s linear infinite;
-}
-
-:root[data-reduced-motion="true"] .euler-dag-pulse,
-:root[data-reduced-motion="true"] .euler-dag-spin,
-:root[data-reduced-motion="true"] .euler-dag-edge-active {
-  animation: none;
-}
-
+/* Task list and dependency view */
+.expert-progress,.dep-graph { font-size:13px; line-height:1.55; color:var(--text-secondary); background:var(--bg-surface); min-width:0; }
+.expert-progress { margin:12px 0; border:1px solid var(--border-default); border-radius:12px; overflow-wrap:anywhere; }
+.expert-progress button,.dep-graph button { border-radius:6px; padding:4px 6px; text-align:left; }
+.expert-progress button:hover,.dep-graph button:hover,.expert-progress button[aria-pressed=true] { background:var(--bg-hover); color:var(--text-primary); }
+.expert-progress button.primary { background:var(--accent); color:white; padding:6px 14px; }
+.expert-progress button:disabled { opacity:.55; }
+.expert-progress .task-heading { display:flex; width:100%; align-items:center; gap:10px; padding:11px 15px; border-radius:11px; white-space:nowrap; }
+.task-heading strong { flex:1; font-size:14px; color:var(--text-primary); overflow:hidden; text-overflow:ellipsis; }
+.task-body { padding:0 14px 12px; }
+.task-body h3 { font-size:15px; font-weight:500; color:var(--text-primary); margin:4px 5px; }
+.task-body p { margin:5px; white-space:pre-line; }
+.task-body progress { display:block; width:100%; height:4px; margin:12px 0; border-radius:4px; overflow:hidden; }
+.task-body progress::-webkit-progress-bar {background:var(--bg-subtle)}
+.task-body progress::-webkit-progress-value {background:var(--accent)}
+.task-controls,.task-line { display:flex; align-items:center; gap:4px 8px; flex-wrap:wrap; margin:5px 0; }
+.task-controls { color:var(--text-muted); }
+.task-body > .task-controls:last-child { justify-content:flex-end; padding-top:9px; border-top:1px solid var(--border-subtle); margin:8px 0 0; }
+.task-line > :first-child { flex:1; min-width:100px; color:var(--text-primary); font-size:14px; }
+.task-line button:first-child span { margin-right:9px; color:var(--text-muted); }
+.task-group > button { font-weight:500; }
+.task-detail { padding:3px 8px; border-left:2px solid var(--border-default); margin:4px 0 8px 12px; }
+.task-error { color:var(--status-err); }
+.dep-graph { padding:4px; }
+.dep-graph.expanded { position:fixed; inset:4vh 4vw; border-radius:14px; z-index:999; box-shadow:0 0 0 100vmax #0005; padding:18px; display:flex; flex-direction:column; }
+.graph-scroll { overflow:auto; max-height:340px; cursor:grab; touch-action:none; user-select:none; }
+.expanded .graph-scroll { flex:1; max-height:none; }
+.graph-scroll:active {cursor:grabbing}
+.graph-scroll svg { max-width:none; margin:auto; }
+.graph-scroll g[role=button] { cursor:pointer; }
+.graph-scroll g:focus-visible rect,.graph-scroll g:hover rect { stroke:var(--accent); stroke-width:2px; }
 @media (prefers-reduced-motion: reduce) {
-  .euler-expert-composer {
-    animation: none;
-  }
+  .expert-curve {display:none}
   *, *::before, *::after {
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
   }
 }
+
+.task-recovery textarea, .task-recovery select { max-width:100%; border:1px solid var(--border-default); background:var(--bg-surface); padding:7px 10px; border-radius:7px; color:var(--text-primary); }
+.task-recovery textarea { display:block; width:100%; resize:vertical; margin:8px 0; }
+.resume-choices { position:absolute; z-index:24; bottom:12px; left:50%; transform:translateX(-50%); padding:12px 16px; max-height:55%; width:min(92%,420px); overflow:auto; display:grid; gap:6px; }
+
+.task-run-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  color: var(--text-muted);
+  font-size: 13px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+.expert-progress code { overflow-wrap: anywhere; white-space: pre-wrap; }
+
+/* Expert runs share one task order and one set of path colours across views. */
+.hpd-head,.hpd-tabs,.hpd-zoom,.expert-limits>div {display:flex;align-items:center;gap:6px}
+.hpd-head {padding:0 12px 0 0;flex-wrap:wrap}
+.hpd-head .task-heading {flex:1 1 290px;min-width:0;font-variant-numeric:tabular-nums}
+.hpd-head .task-heading strong {text-align:left}
+.hpd-tabs,.hpd-zoom {border-radius:8px;padding:2px;background:var(--bg-subtle);gap:2px}
+.hpd-tabs button[aria-pressed=true] {background:var(--bg-surface);box-shadow:0 1px 3px #0001;color:var(--accent)}
+.hpd-head button,.hpd-graph button,.expert-progress button,.fold-title {min-height:28px}
+.hpd-row {display:flex;align-items:center;gap:10px;min-height:39px;padding:4px 5px}
+.hpd-row>span:nth-last-child(3) {flex:1;font-size:14px;color:var(--text-primary)}
+.hpd-row>div:last-child {min-width:44px;text-align:right}
+.hpd-row b,.hpd-node b {font-size:12px;display:inline-grid;place-items:center;background:color-mix(in srgb,var(--lane) 12%,transparent);color:color-mix(in srgb,var(--lane) 68%,var(--text-primary));border-radius:5px;width:20px;height:20px}
+.hpd-row:hover,.hpd-row:focus-within {background:var(--bg-hover);border-radius:7px}
+@media(hover:hover) { .hpd-row:not(:hover):not(:focus-within) button{opacity:0} }
+.hpd-note,.hpd-detail {padding:12px 15px;border-top:1px solid var(--border-subtle);overflow-wrap:anywhere}
+.hpd-audit {border-top:1px solid var(--border-subtle);padding:8px 0}
+.hpd-detail pre,.hpd-review pre {white-space:pre-wrap;overflow-wrap:anywhere;user-select:text;background:var(--bg-subtle);padding:10px;max-height:360px;overflow:auto;font-size:12px}
+.hpd-detail select,.hpd-note select {background:var(--bg-surface);max-width:100%}
+.hpd-detail button,.hpd-review button,.hpd-zoom button {min-height:28px;color:var(--accent);padding:4px 6px}
+.hpd-stage {position:relative;overflow:hidden;touch-action:pan-y;cursor:grab}
+.hpd-board {position:absolute;left:50%;top:calc(50% - 24px);transform-origin:center}
+.hpd-zoom {position:absolute;right:6px;bottom:5px;background:var(--bg-surface);border:1px solid var(--border-default)}
+.hpd-zoom button {display:grid;place-items:center;min-width:29px;color:var(--text-secondary)}
+.hpd-graph {color:var(--text-secondary);font-size:13px}
+.hpd-overlay {position:fixed;inset:20px;z-index:1000;background:var(--bg-surface);border-radius:12px;box-shadow:0 0 0 100vw #0006;overflow:auto}
+.hpd-overlay .hpd-detail {position:sticky;bottom:0;background:var(--bg-surface)}
+.hpd-board .hpd-node {position:absolute;display:flex;flex-direction:column;justify-content:center;gap:4px;padding:8px 10px;border-radius:9px;text-align:left;font-size:14px;line-height:20px;background:var(--bg-surface);color:var(--text-primary);border:1px solid color-mix(in srgb,var(--lane) 46%,var(--border-subtle));border-left:3px solid var(--lane)}
+.hpd-node>span {display:-webkit-box;-webkit-line-clamp:4;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}
+.hpd-node small {font-size:13px}
+.hpd-node[aria-pressed=true] {outline:2px solid var(--accent)}
+.hpd-review {font-size:14px;line-height:1.65;overflow-wrap:anywhere;user-select:text}
+.hpd-review h3 {font-weight:600;font-size:15px;margin:8px 0}
+.hpd-review section {padding:10px 0;border-bottom:1px solid var(--border-subtle)}
+.hpd-review summary,.expert-limits summary,.hpd-detail summary {cursor:pointer;color:var(--accent);min-height:28px;font-size:13px}
+.hpd-review section small {font-size:13px;margin-right:8px}
+.hpd-review p {margin:5px 0}
+.expert-limits {padding:12px 16px}
+.expert-limits>div {justify-content:space-between;padding:6px 0}
+:is(.expert-progress,.hpd-graph,.hpd-review) button:focus-visible,.fold-title:focus-visible {outline:2px solid var(--accent);outline-offset:1px}

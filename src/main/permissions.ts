@@ -20,6 +20,7 @@ const readTools = new Set([
   "tool_search",
   "search_session_history",
   "read_session_history",
+  "read_session_image",
   "ask_user_question",
   "present_plan",
   "web_search",
@@ -118,7 +119,7 @@ export class PermissionApprovals {
     this.grants.clear();
   }
 
-  async request(key: string, details: Omit<PermissionApprovalRequest, "requestId" | "createdAt">, signal?: AbortSignal): Promise<ApprovalOutcome> {
+  async request(key: string, details: Omit<PermissionApprovalRequest, "requestId" | "createdAt">, signal?: AbortSignal, onDecision?: () => void): Promise<ApprovalOutcome> {
     if (signal?.aborted) return "aborted";
     if (this.grants.has(key)) return "allow-session";
     const request = { ...details, requestId: randomUUID(), createdAt: Date.now() };
@@ -129,6 +130,7 @@ export class PermissionApprovals {
         signal?.removeEventListener("abort", abort);
         if (outcome === "allow-session") this.grants.add(key);
         resolveRequest(outcome);
+        if (outcome !== "aborted") onDecision?.();
         this.push({ type: "approval_resolved", requestId: request.requestId });
       };
       this.pending.set(request.requestId, { request, finish });
@@ -147,18 +149,23 @@ function approvalCommandKey(command: string): string {
 }
 
 interface PermissionOptions {
+  canReplyToWorker?: () => boolean;
   getMode: () => PermissionMode;
   approvals: PermissionApprovals;
   getRoles: (cwd: string) => Promise<SubagentRoleInfo[]>;
 }
 
-export function createDesktopPermissionsExtension({ getMode, approvals, getRoles }: PermissionOptions): InlineExtension {
+export function createDesktopPermissionsExtension({ getMode, approvals, getRoles, canReplyToWorker }: PermissionOptions): InlineExtension {
   return {
     name: "desktop-permissions",
     hidden: true,
     factory(pi) {
       pi.on("tool_call", async (event, ctx) => {
         const mode = getMode();
+        if (event.toolName === "reply_to_worker") {
+          if (canReplyToWorker?.()) return;
+          return {block:true, reason:"仅可回复当前专家计划的待答问题"};
+        }
         if (mode === "full") return;
         const { toolName } = event;
         const input = event.input as Record<string, unknown>;

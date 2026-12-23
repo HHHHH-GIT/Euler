@@ -1,24 +1,14 @@
-import React, { useId, useMemo, useState } from "react";
-import {
-  ChevronDown,
-  ChevronRight,
-  ListChecks,
-  Network,
-  Play,
-  Square,
-  RotateCcw,
-  ArrowUpRight,
-  FileText,
-  Check,
-  AlertCircle,
-  Loader2,
-  Cpu,
-  GitBranch,
-  X,
-  ShieldCheck,
-  Sparkles,
-} from "lucide-react";
+import React, { useId, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import { usePanel } from "./Reading";
+import { ChevronRight, Minus,Plus,Maximize2,Minimize2,Scan,Ellipsis } from "lucide-react";
+import { developmentStats,pathLetter,roleStats } from "@shared/expert-stats";
+import type {ExpertLocator} from "@shared/ipc";
+import { MarkdownView } from "./MessageBlocks";
 import type {
+  ModelItem,
+  ExpertModelRoute,
+  ResumeAction,
   ExpertPlanPath,
   ExpertPlanTask,
   ExpertRunState,
@@ -26,7 +16,7 @@ import type {
   ExpertTier,
   ThemeMode,
 } from "@shared/ipc";
-import { formatTokens } from "@renderer/utils/format";
+
 
 export interface ExpertDagCardProps {
   run: ExpertRunState;
@@ -36,113 +26,12 @@ export interface ExpertDagCardProps {
   onCancel: (runId: string) => Promise<void>;
   onDismiss: (runId: string) => Promise<void>;
   onTogglePathTier: (runId: string, pathId: string, nextTier: ExpertTier) => Promise<void>;
-  onRetryTask: (runId: string, taskId: string, escalateToExpert?: boolean) => Promise<void>;
-  onOpenSubagent: (agentId: string) => void;
+  models: ModelItem[];
+  focusPause?: number;
+  editing?:boolean; hasDelivery?:boolean;
+  onOpenSubagent: (agentId: string, locator?:ExpertLocator) => void;
   onPreviewFile: (filePath: string) => void;
   onRequestRevision: () => void;
-}
-
-interface PathPalette {
-  light: string;
-  dark: string;
-  lightSoft: string;
-  darkSoft: string;
-  lightDim: string;
-  darkDim: string;
-}
-
-const PATH_PALETTES: PathPalette[] = [
-  {
-    light: "#2563EB",
-    dark: "#3B82F6",
-    lightSoft: "rgba(37, 99, 235, 0.11)",
-    darkSoft: "rgba(59, 130, 246, 0.16)",
-    lightDim: "#DCE7FA",
-    darkDim: "#1D2A42",
-  },
-  {
-    light: "#059669",
-    dark: "#10B981",
-    lightSoft: "rgba(5, 150, 105, 0.11)",
-    darkSoft: "rgba(16, 185, 129, 0.16)",
-    lightDim: "#D6F2E7",
-    darkDim: "#14302A",
-  },
-  {
-    light: "#6366F1",
-    dark: "#818CF8",
-    lightSoft: "rgba(99, 102, 241, 0.11)",
-    darkSoft: "rgba(129, 140, 248, 0.16)",
-    lightDim: "#E2E4FA",
-    darkDim: "#232544",
-  },
-  {
-    light: "#0891B2",
-    dark: "#06B6D4",
-    lightSoft: "rgba(8, 145, 178, 0.11)",
-    darkSoft: "rgba(6, 182, 212, 0.16)",
-    lightDim: "#D6F0F5",
-    darkDim: "#142E38",
-  },
-  {
-    light: "#D97706",
-    dark: "#F59E0B",
-    lightSoft: "rgba(217, 119, 6, 0.12)",
-    darkSoft: "rgba(245, 158, 11, 0.16)",
-    lightDim: "#F6E8CC",
-    darkDim: "#362B16",
-  },
-  {
-    light: "#E11D48",
-    dark: "#F43F5E",
-    lightSoft: "rgba(225, 29, 72, 0.11)",
-    darkSoft: "rgba(244, 63, 94, 0.16)",
-    lightDim: "#F8DAE2",
-    darkDim: "#3A1C27",
-  },
-];
-
-function getPathPalette(colorIndex: number): PathPalette {
-  const idx = Math.abs(colorIndex) % PATH_PALETTES.length;
-  return PATH_PALETTES[idx];
-}
-
-function getRunStatusMeta(status: ExpertRunState["status"]): {
-  label: string;
-  className: string;
-} {
-  switch (status) {
-    case "pending_approval":
-      return {
-        label: "待确认执行",
-        className: "bg-[var(--accent-soft)] text-[var(--accent)]",
-      };
-    case "running":
-      return {
-        label: "并行执行中",
-        className: "bg-[var(--status-warn-soft)] text-[var(--status-warn)]",
-      };
-    case "completed":
-      return {
-        label: "已完成",
-        className: "bg-[var(--status-ok-soft)] text-[var(--status-ok)]",
-      };
-    case "failed":
-      return {
-        label: "存在失败节点",
-        className: "bg-[var(--status-err-soft)] text-[var(--status-err)]",
-      };
-    case "cancelled":
-      return {
-        label: "已中止",
-        className: "bg-[var(--bg-subtle)] text-[var(--text-muted)]",
-      };
-    case "paused":
-      return {
-        label: "已暂停",
-        className: "bg-[var(--status-warn-soft)] text-[var(--status-warn)]",
-      };
-  }
 }
 
 function getTaskStatusLabel(status: ExpertTaskStatus): string {
@@ -153,16 +42,22 @@ function getTaskStatusLabel(status: ExpertTaskStatus): string {
       return "就绪";
     case "running":
       return "执行中";
+    case "waiting_reply":
+      return "等待答复";
+    case "waiting_service":
+      return "等待服务";
+    case "waiting_evidence":
+      return "等待验证";
     case "verifying":
-      return "独立验收中";
+      return "验收中";
     case "retrying":
-      return "打回重试中";
+      return "正在自动修复";
     case "completed":
       return "已完成";
     case "failed":
       return "失败";
     case "blocked":
-      return "上游阻塞";
+      return "等待上游";
     case "cancelled":
       return "已中止";
   }
@@ -267,9 +162,9 @@ function computeDagLayout(
   }
 
   const maxRows = Math.max(1, ...Array.from(byLayer.values(), (a) => a.length));
-  const padX = 64;
+  const padX = 94;
   const padY = 48;
-  const colGap = maxLayer <= 3 ? 136 : maxLayer <= 5 ? 118 : 104;
+  const colGap = 208;
   const rowGap = 92;
 
   const width = Math.max(460, padX * 2 + maxLayer * colGap + 40);
@@ -335,898 +230,421 @@ function computeDagLayout(
   return { nodes, edges, width, height };
 }
 
-function truncateNodeLabel(title: string, maxLen = 11): string {
-  const clean = title.trim();
-  if (clean.length <= maxLen) return clean;
-  return `${clean.slice(0, maxLen - 1)}…`;
+function tone(t: ExpertPlanTask) {
+  if (t.status === "completed") return "var(--status-ok)";
+  if (t.status === "failed") return "var(--status-err)";
+  if (t.pause || t.status === "retrying") return "var(--status-warn)";
+  return ["running", "verifying"].includes(t.status) ? "var(--accent)" : "var(--text-muted)";
 }
 
-export const ExpertDagCard: React.FC<ExpertDagCardProps> = ({
+function formatTokens(value: number) {
+  return value >= 10000 ? (Math.floor(value / 100) / 100).toLocaleString("zh-CN") + " 万" : value.toLocaleString("zh-CN");
+}
+
+function Recovery({
   run,
-  theme,
-  isBusy = false,
-  onExecute,
-  onCancel,
-  onDismiss,
-  onTogglePathTier,
-  onRetryTask,
-  onOpenSubagent,
-  onPreviewFile,
-  onRequestRevision,
-}) => {
-  const uid = useId().replace(/:/g, "");
-  const isDark = theme === "dark";
-
-  const [collapsed, setCollapsed] = useState(false);
-  const [viewMode, setViewMode] = useState<"dag" | "list">("dag");
-  const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
-  const [actionBusy, setActionBusy] = useState(false);
-
-  const completedCount = useMemo(
-    () => run.tasks.filter((t) => t.status === "completed").length,
-    [run.tasks],
-  );
-  const totalCount = run.tasks.length;
-  const runStatusMeta = getRunStatusMeta(run.status);
-
-  const layout = useMemo(
-    () => computeDagLayout(run.paths, run.tasks),
-    [run.paths, run.tasks],
-  );
-
-  const pathById = useMemo(() => {
-    const map = new Map<string, ExpertPlanPath>();
-    for (const p of run.paths) map.set(p.id, p);
-    return map;
-  }, [run.paths]);
-
-  const selectedTask = useMemo(
-    () => (selectedTaskId ? run.tasks.find((t) => t.id === selectedTaskId) ?? null : null),
-    [run.tasks, selectedTaskId],
-  );
-  const selectedPath = selectedTask ? pathById.get(selectedTask.pathId) ?? null : null;
-
-  const isPendingApproval = run.status === "pending_approval";
-  const isRunning = run.status === "running";
-  const hasMultiplePaths = run.paths.length > 1;
-
-  const handleNodeClick = (task: ExpertPlanTask) => {
-    setSelectedTaskId((curr) => (curr === task.id ? null : task.id));
-    if (task.agentId) {
-      onOpenSubagent(task.agentId);
+  task,
+  models,
+  focus,
+}: {
+  run: ExpertRunState;
+  task: ExpertPlanTask;
+  models: ModelItem[];
+  focus?: number;
+}) {
+  const [answer,setAnswer]=usePanel(run.sessionId+":"+run.runId+":"+task.pause!.id+":draft","");
+  const [change, setChange] = useState(false);
+  const [route, choose] = useState<ExpertModelRoute>();
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const box = useRef<HTMLDivElement>(null);
+  const pause = task.pause!;
+  const a = run.autonomy;
+  const extend = !!a && run.status === "paused" && !a.usageUnknown &&
+    (a.budgetStop?.includes("时间预算") || (a.deadline ?? Infinity) <= Date.now() || run.totalWeightedTokens >= a.tokenLimit);
+  React.useEffect(() => {
+    if (focus) {
+      box.current?.scrollIntoView({ block: "center" });
+      box.current?.querySelector("textarea")?.focus({ preventScroll: true });
     }
-  };
-
-  const handleExecuteClick = async () => {
-    if (actionBusy || isBusy) return;
-    setActionBusy(true);
+  }, [focus]);
+  async function resume(action: ResumeAction) {
+    if (busy) return;
+    if (extend && !window.confirm("确认追加本次计划额度？会话及账户上限仍然有效。")) return;
+    setBusy(true);
     try {
-      await onExecute(run.runId);
+      const res = await window.euler.resumeExpertRun({
+        sessionId: run.sessionId,
+        runId: run.runId,
+        taskId: task.id,
+        pauseId: pause.id,
+        extendBudget: extend || undefined,
+        action,
+        answer: action === "answer" ? answer : undefined,
+        reviewerRoute: change ? route : undefined,
+      });
+      if(res.ok) setAnswer("");
+      if (!res.ok) setError(res.error ?? "无法恢复该步骤");
+    } catch (err) {
+      setError(String(err));
     } finally {
-      setActionBusy(false);
+      setBusy(false);
     }
+  }
+  const labels = {
+    answer: "回复并继续",
+    verify: "重新验收",
+    execute: "继续执行",
+    repair: "重新修复",
+    repair_expert: "使用专家模型修复",
+    finalize: "继续总验收",
   };
-
-  const handleCancelClick = async () => {
-    if (actionBusy) return;
-    setActionBusy(true);
-    try {
-      await onCancel(run.runId);
-    } finally {
-      setActionBusy(false);
-    }
-  };
-
-  const handleRetryClick = async (taskId: string, escalateToExpert: boolean) => {
-    if (actionBusy) return;
-    setActionBusy(true);
-    try {
-      await onRetryTask(run.runId, taskId, escalateToExpert);
-    } finally {
-      setActionBusy(false);
-    }
-  };
-
+  const command = task.commandRecords?.at(-1);
   return (
-    <div
-      data-testid={`expert-dag-card-${run.runId}`}
-      data-run-status={run.status}
-      className="my-3 overflow-hidden rounded-[14px] border border-[var(--border-default)] bg-[var(--bg-surface)]"
-      style={{
-        boxShadow: isDark
-          ? "0 4px 18px -6px rgba(0, 0, 0, 0.45)"
-          : "0 2px 12px -4px rgba(15, 23, 42, 0.06)",
-      }}
-    >
-      {/* Collapsible Card Header */}
-      <div
-        onClick={() => setCollapsed((v) => !v)}
-        className="flex cursor-pointer items-center justify-between gap-3 border-b border-[var(--border-subtle)] bg-[var(--bg-subtle)]/55 px-3.5 py-2.5 select-none hover:bg-[var(--bg-subtle)]"
-        style={{ transition: "background-color 140ms var(--ease-out)" }}
-      >
-        <div className="flex min-w-0 flex-1 items-center gap-2">
-          <Sparkles className="h-4 w-4 shrink-0 text-[var(--accent)]" />
-          <span className="truncate text-[13.5px] font-semibold text-[var(--text-primary)]">
-            {run.title}
-          </span>
-          <span
-            className={`inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-[1.5px] text-[11px] font-medium ${runStatusMeta.className}`}
-          >
-            {isRunning && <Loader2 className="h-3 w-3 animate-spin" />}
-            {run.status === "completed" && <Check className="h-3 w-3" />}
-            {run.status === "failed" && <AlertCircle className="h-3 w-3" />}
-            {runStatusMeta.label}
-          </span>
-          {hasMultiplePaths && (
-            <span
-              title={
-                run.isolationMode === "git_worktree"
-                  ? "多路径将在独立 Git Worktree 沙箱中并行执行，验收通过后再汇总合入"
-                  : run.fallbackReason || "按路径文件分区（ownedPaths）自动防冲突并行执行"
-              }
-              className="hidden sm:inline-flex shrink-0 items-center gap-1 rounded-md bg-[var(--bg-surface)] px-1.5 py-[1px] text-[11px] text-[var(--text-muted)] border border-[var(--border-subtle)]"
-            >
-              <GitBranch className="h-3 w-3" />
-              {run.isolationMode === "git_worktree"
-                ? "Worktree 并行"
-                : run.isolationMode === "shared_parallel"
-                  ? "路径分区并行"
-                  : "串行执行"}
-            </span>
-          )}
-        </div>
-
-        <div className="flex shrink-0 items-center gap-2.5">
-          <span className="tabular-nums text-[12px] text-[var(--text-muted)]">
-            {completedCount}/{totalCount} 已完成
-          </span>
-          <button
-            type="button"
-            aria-label={collapsed ? "展开任务图" : "收起任务图"}
-            onClick={(e) => {
-              e.stopPropagation();
-              setCollapsed((v) => !v);
-            }}
-            className="flex h-6 w-6 items-center justify-center rounded-md text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
-          >
-            {collapsed ? (
-              <ChevronRight className="h-4 w-4" />
-            ) : (
-              <ChevronDown className="h-4 w-4" />
-            )}
-          </button>
-        </div>
-      </div>
-
-      {!collapsed && (
-        <div>
-          {/* Path Legend + View Switcher Sub-toolbar */}
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-subtle)]/80 px-3.5 py-2">
-            {/* Path legend with tier badges (clickable in pending_approval to switch light/expert) */}
-            <div className="flex flex-wrap items-center gap-1.5 min-w-0">
-              {run.paths.map((path) => {
-                const pal = getPathPalette(path.colorIndex);
-                const accentHex = isDark ? pal.dark : pal.light;
-                const softBg = isDark ? pal.darkSoft : pal.lightSoft;
-                const tierLabel = path.effectiveTier === "expert" ? "专家" : "轻量";
-                return (
-                  <div
-                    key={path.id}
-                    data-testid={`expert-path-pill-${path.id}`}
-                    className="inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-[11.5px]"
-                    style={{
-                      background: softBg,
-                      borderColor: `${accentHex}38`,
-                    }}
-                  >
-                    <span
-                      className="h-2 w-2 shrink-0 rounded-full"
-                      style={{ background: accentHex }}
-                    />
-                    <span className="max-w-[130px] truncate font-medium text-[var(--text-primary)]">
-                      {path.name}
-                    </span>
-                    {isPendingApproval ? (
-                      <button
-                        type="button"
-                        data-testid={`expert-tier-toggle-${path.id}`}
-                        onClick={() =>
-                          void onTogglePathTier(
-                            run.runId,
-                            path.id,
-                            path.effectiveTier === "expert" ? "light" : "expert",
-                          )
-                        }
-                        title="点击切换该路径路由模型（轻量 / 专家）"
-                        className="rounded-full bg-[var(--bg-surface)] px-1.5 py-[0.5px] text-[10.5px] font-medium text-[var(--text-secondary)] border border-[var(--border-subtle)] hover:border-[var(--accent)] hover:text-[var(--accent)]"
-                      >
-                        {tierLabel}
-                      </button>
-                    ) : (
-                      <span className="rounded-full bg-[var(--bg-surface)]/80 px-1.5 py-[0.5px] text-[10.5px] text-[var(--text-muted)]">
-                        {tierLabel}
-                      </span>
-                    )}
-                    {path.escalated && (
-                      <span
-                        title="轻量路径打回达上限，剩余节点已由专家模型接管续跑"
-                        className="inline-flex items-center gap-0.5 rounded-full bg-[var(--status-warn-soft)] px-1.5 py-[0.5px] text-[10px] font-medium text-[var(--status-warn)]"
-                      >
-                        ↑ 专家接管
-                      </span>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
-
-            {/* Right-aligned View Mode Toggle: List vs DAG Graph */}
-            <div
-              className="inline-flex shrink-0 items-center rounded-[8px] border border-[var(--border-subtle)] bg-[var(--bg-subtle)] p-0.5"
-              role="group"
-              aria-label="视图切换"
-            >
-              <button
-                type="button"
-                data-testid="expert-view-list"
-                onClick={() => setViewMode("list")}
-                title="列表视图"
-                className={`flex h-6 w-7 items-center justify-center rounded-[6px] transition-colors ${
-                  viewMode === "list"
-                    ? "bg-[var(--bg-surface)] text-[var(--accent)] shadow-xs"
-                    : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
-                }`}
-              >
-                <ListChecks className="h-3.5 w-3.5" />
-              </button>
-              <button
-                type="button"
-                data-testid="expert-view-dag"
-                onClick={() => setViewMode("dag")}
-                title="DAG 拓扑图视图"
-                className={`flex h-6 w-7 items-center justify-center rounded-[6px] transition-colors ${
-                  viewMode === "dag"
-                    ? "bg-[var(--bg-surface)] text-[var(--accent)] shadow-xs"
-                    : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
-                }`}
-              >
-                <Network className="h-3.5 w-3.5" />
-              </button>
-            </div>
-          </div>
-
-          {/* Subtle scope hint when running in shared_parallel mode */}
-          {hasMultiplePaths && run.isolationMode === "serial_fallback" && run.fallbackReason && (
-            <div className="border-b border-[var(--border-subtle)] bg-[var(--status-warn-soft)]/55 px-3.5 py-1.5 text-[11.5px] text-[var(--text-secondary)]">
-              {run.fallbackReason}
-            </div>
-          )}
-
-          {/* MAIN CONTENT: DAG SVG Graph OR Structured List */}
-          {viewMode === "dag" ? (
-            <div
-              data-testid="expert-dag-canvas"
-              className="relative overflow-x-auto px-2 py-2"
-              style={{
-                background: isDark ? "#14161B" : "#F8FAFC",
-              }}
-            >
-              <svg
-                width={layout.width}
-                height={layout.height}
-                viewBox={`0 0 ${layout.width} ${layout.height}`}
-                className="mx-auto block select-none"
-                role="img"
-                aria-label={`${run.title} 执行拓扑图`}
-              >
-                <defs>
-                  <marker
-                    id={`${uid}-arrow-muted`}
-                    viewBox="0 0 10 10"
-                    refX="8.5"
-                    refY="5"
-                    markerWidth="6"
-                    markerHeight="6"
-                    orient="auto-start-reverse"
-                  >
-                    <path
-                      d="M 1 1.5 L 9 5 L 1 8.5 z"
-                      fill={isDark ? "#4B5563" : "#94A3B8"}
-                    />
-                  </marker>
-                  <marker
-                    id={`${uid}-arrow-active`}
-                    viewBox="0 0 10 10"
-                    refX="8.5"
-                    refY="5"
-                    markerWidth="6.5"
-                    markerHeight="6.5"
-                    orient="auto-start-reverse"
-                  >
-                    <path
-                      d="M 1 1.5 L 9 5 L 1 8.5 z"
-                      fill={isDark ? "#60A5FA" : "#2563EB"}
-                    />
-                  </marker>
-                  <marker
-                    id={`${uid}-arrow-done`}
-                    viewBox="0 0 10 10"
-                    refX="8.5"
-                    refY="5"
-                    markerWidth="6"
-                    markerHeight="6"
-                    orient="auto-start-reverse"
-                  >
-                    <path
-                      d="M 1 1.5 L 9 5 L 1 8.5 z"
-                      fill={isDark ? "#6B7280" : "#64748B"}
-                    />
-                  </marker>
-                </defs>
-
-                {/* Directed Bezier Edges */}
-                {layout.edges.map((edge) => {
-                  const r = 22;
-                  const dx = edge.to.x - edge.from.x;
-                  const dy = edge.to.y - edge.from.y;
-                  const dist = Math.hypot(dx, dy) || 1;
-                  const startX = edge.from.x + (dx / dist) * (r + 2);
-                  const startY = edge.from.y + (dy / dist) * (r + 2);
-                  const endX = edge.to.x - (dx / dist) * (r + 6);
-                  const endY = edge.to.y - (dy / dist) * (r + 6);
-                  const ctrlOffset = Math.max(24, Math.abs(endX - startX) * 0.42);
-                  const d = `M ${startX.toFixed(1)} ${startY.toFixed(1)} C ${(startX + ctrlOffset).toFixed(1)} ${startY.toFixed(1)}, ${(endX - ctrlOffset).toFixed(1)} ${endY.toFixed(1)}, ${endX.toFixed(1)} ${endY.toFixed(1)}`;
-
-                  const isEdgeActive =
-                    edge.to.task.status === "running" ||
-                    edge.to.task.status === "verifying" ||
-                    edge.to.task.status === "retrying";
-                  const isEdgeDone =
-                    edge.from.task.status === "completed" &&
-                    edge.to.task.status === "completed";
-
-                  return (
-                    <path
-                      key={`${edge.from.task.id}->${edge.to.task.id}`}
-                      d={d}
-                      fill="none"
-                      stroke={
-                        isEdgeActive
-                          ? isDark
-                            ? "#60A5FA"
-                            : "#2563EB"
-                          : isEdgeDone
-                            ? isDark
-                              ? "#6B7280"
-                              : "#64748B"
-                            : isDark
-                              ? "#374151"
-                              : "#CBD5E1"
-                      }
-                      strokeWidth={isEdgeActive ? 2 : 1.5}
-                      strokeDasharray={edge.kind === "seq" && !isEdgeActive ? "4 3" : undefined}
-                      className={isEdgeActive ? "euler-dag-edge-active" : undefined}
-                      markerEnd={`url(#${uid}-${isEdgeActive ? "arrow-active" : isEdgeDone ? "arrow-done" : "arrow-muted"})`}
-                    />
-                  );
-                })}
-
-                {/* Task Nodes */}
-                {layout.nodes.map((node) => {
-                  const { task, path, x, y } = node;
-                  const pal = getPathPalette(path.colorIndex);
-                  const pathColor = isDark ? pal.dark : pal.light;
-                  const dimFill = isDark ? pal.darkDim : pal.lightDim;
-                  const isSelected = selectedTaskId === task.id;
-                  const st = task.status;
-
-                  const isCompleted = st === "completed";
-                  const isActive = st === "running";
-                  const isVerifying = st === "verifying";
-                  const isRetrying = st === "retrying";
-                  const isFailed = st === "failed";
-                  const isInactive = st === "blocked" || st === "cancelled";
-
-                  let circleFill = dimFill;
-                  let circleStroke = pathColor;
-                  let strokeW = isSelected ? 2.8 : 2;
-                  let numberColor = isDark ? "#CBD5E1" : "#334155";
-                  let glowShadow: string | undefined;
-
-                  if (isCompleted) {
-                    circleFill = pathColor;
-                    circleStroke = isDark ? "rgba(255,255,255,0.22)" : "#FFFFFF";
-                    numberColor = "#FFFFFF";
-                    glowShadow = `drop-shadow(0 0 8px ${pathColor}66)`;
-                  } else if (isActive) {
-                    circleFill = pathColor;
-                    circleStroke = isDark ? "#FFFFFF" : "#FFFFFF";
-                    numberColor = "#FFFFFF";
-                    glowShadow = `drop-shadow(0 0 10px ${pathColor}88)`;
-                  } else if (isVerifying) {
-                    circleFill = pathColor;
-                    circleStroke = "#FFFFFF";
-                    numberColor = "#FFFFFF";
-                  } else if (isRetrying) {
-                    circleFill = "#F59E0B";
-                    circleStroke = "#FEF3C7";
-                    numberColor = "#FFFFFF";
-                  } else if (isFailed) {
-                    circleFill = "#EF4444";
-                    circleStroke = isDark ? "#FCA5A5" : "#FEE2E2";
-                    numberColor = "#FFFFFF";
-                    glowShadow = "drop-shadow(0 0 8px rgba(239, 68, 68, 0.55))";
-                  } else if (isInactive) {
-                    circleFill = isDark ? "#23262E" : "#E5E7EB";
-                    circleStroke = isDark ? "#4B5563" : "#9CA3AF";
-                    numberColor = isDark ? "#6B7280" : "#6B7280";
-                  }
-
-                  return (
-                    <g
-                      key={task.id}
-                      data-testid={`expert-dag-node-${task.id}`}
-                      data-status={task.status}
-                      transform={`translate(${x}, ${y})`}
-                      onClick={() => handleNodeClick(task)}
-                      className="cursor-pointer"
-                    >
-                      <title>
-                        {`#${task.orderIndex} ${task.title}\n路径：${path.name}（${path.effectiveTier === "expert" ? "专家" : "轻量"}）\n状态：${getTaskStatusLabel(task.status)}${task.rejections > 0 ? `\n打回次数：${task.rejections}` : ""}`}
-                      </title>
-
-                      {/* Selection ring */}
-                      {isSelected && (
-                        <circle
-                          r={27}
-                          fill="none"
-                          stroke={isDark ? "#93C5FD" : "#2563EB"}
-                          strokeWidth={1.6}
-                          strokeDasharray="3 3"
-                        />
-                      )}
-
-                      {/* Running / Retrying animated outer pulse ring */}
-                      {(isActive || isRetrying) && (
-                        <circle
-                          r={22}
-                          fill="none"
-                          stroke={isRetrying ? "#F59E0B" : pathColor}
-                          strokeWidth={2.5}
-                          className="euler-dag-pulse"
-                        />
-                      )}
-
-                      {/* Verifying spinning dashed ring */}
-                      {isVerifying && (
-                        <circle
-                          r={26}
-                          fill="none"
-                          stroke={pathColor}
-                          strokeWidth={2}
-                          strokeDasharray="6 4"
-                          className="euler-dag-spin"
-                        />
-                      )}
-
-                      {/* Main Node Circle */}
-                      <circle
-                        r={21}
-                        fill={circleFill}
-                        stroke={circleStroke}
-                        strokeWidth={strokeW}
-                        strokeDasharray={isInactive ? "3 3" : undefined}
-                        style={glowShadow ? { filter: glowShadow } : undefined}
-                      />
-
-                      {/* Order Number */}
-                      <text
-                        textAnchor="middle"
-                        dominantBaseline="central"
-                        fill={numberColor}
-                        fontSize="13.5"
-                        fontWeight="650"
-                        className="tabular-nums"
-                      >
-                        {task.orderIndex}
-                      </text>
-
-                      {/* Small corner status badge: check for completed, ×N for retries, ! for failed */}
-                      {isCompleted && (
-                        <g transform="translate(14, -14)">
-                          <circle
-                            r={7.5}
-                            fill={isDark ? "#14161B" : "#FFFFFF"}
-                            stroke={pathColor}
-                            strokeWidth={1.5}
-                          />
-                          <path
-                            d="M -3 0.2 L -0.8 2.4 L 3.3 -2.2"
-                            fill="none"
-                            stroke={pathColor}
-                            strokeWidth={1.8}
-                            strokeLinecap="round"
-                            strokeLinejoin="round"
-                          />
-                        </g>
-                      )}
-                      {task.rejections > 0 && !isCompleted && (
-                        <g transform="translate(15, -14)">
-                          <circle r={8} fill="#D97706" stroke={isDark ? "#14161B" : "#FFFFFF"} strokeWidth={1.5} />
-                          <text
-                            textAnchor="middle"
-                            dominantBaseline="central"
-                            fill="#FFFFFF"
-                            fontSize="9"
-                            fontWeight="700"
-                          >
-                            {task.rejections}
-                          </text>
-                        </g>
-                      )}
-                      {isFailed && task.rejections === 0 && (
-                        <g transform="translate(15, -14)">
-                          <circle r={7.5} fill="#DC2626" stroke={isDark ? "#14161B" : "#FFFFFF"} strokeWidth={1.5} />
-                          <text
-                            textAnchor="middle"
-                            dominantBaseline="central"
-                            fill="#FFFFFF"
-                            fontSize="10"
-                            fontWeight="700"
-                          >
-                            !
-                          </text>
-                        </g>
-                      )}
-
-                      {/* Concise Node Label below circle */}
-                      <text
-                        y={38}
-                        textAnchor="middle"
-                        fill={
-                          isCompleted || isActive || isVerifying
-                            ? isDark
-                              ? "#E5E7EB"
-                              : "#111827"
-                            : isFailed
-                              ? "#EF4444"
-                              : isDark
-                                ? "#9CA3AF"
-                                : "#64748B"
-                        }
-                        fontSize="11"
-                        fontWeight={isSelected || isActive ? "600" : "500"}
-                      >
-                        {truncateNodeLabel(task.title)}
-                      </text>
-                    </g>
-                  );
-                })}
-              </svg>
-            </div>
-          ) : (
-            /* STRUCTURED LIST VIEW */
-            <div data-testid="expert-list-view" className="divide-y divide-[var(--border-subtle)]">
-              {run.paths.map((path) => {
-                const pal = getPathPalette(path.colorIndex);
-                const pathColor = isDark ? pal.dark : pal.light;
-                const pathTasks = run.tasks
-                  .filter((t) => t.pathId === path.id)
-                  .sort((a, b) => a.orderIndex - b.orderIndex);
-                return (
-                  <div key={path.id} className="px-3.5 py-2.5">
-                    <div className="mb-1.5 flex items-center justify-between gap-2">
-                      <div className="flex items-center gap-2 min-w-0">
-                        <span
-                          className="h-2.5 w-2.5 shrink-0 rounded-full"
-                          style={{ background: pathColor }}
-                        />
-                        <span className="truncate text-[12.5px] font-semibold text-[var(--text-primary)]">
-                          {path.name}
-                        </span>
-                        <span className="text-[11px] text-[var(--text-muted)]">
-                          {path.effectiveTier === "expert" ? "专家模型" : "轻量模型"}
-                          {path.resolvedModelLabel ? ` · ${path.resolvedModelLabel}` : ""}
-                        </span>
-                        {path.escalated && (
-                          <span className="rounded bg-[var(--status-warn-soft)] px-1.5 py-[1px] text-[10.5px] font-medium text-[var(--status-warn)]">
-                            ↑ 专家接管
-                          </span>
-                        )}
-                      </div>
-                      {isPendingApproval && (
-                        <button
-                          type="button"
-                          onClick={() =>
-                            void onTogglePathTier(
-                              run.runId,
-                              path.id,
-                              path.effectiveTier === "expert" ? "light" : "expert",
-                            )
-                          }
-                          className="rounded-md border border-[var(--border-default)] bg-[var(--bg-surface)] px-2 py-0.5 text-[11px] text-[var(--text-secondary)] hover:border-[var(--accent)] hover:text-[var(--accent)]"
-                        >
-                          切为{path.effectiveTier === "expert" ? "轻量" : "专家"}
-                        </button>
-                      )}
-                    </div>
-
-                    <div className="space-y-1 pl-4">
-                      {pathTasks.map((task) => {
-                        const isSelected = selectedTaskId === task.id;
-                        return (
-                          <div
-                            key={task.id}
-                            onClick={() => handleNodeClick(task)}
-                            className={`flex cursor-pointer items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-[12.5px] transition-colors ${
-                              isSelected
-                                ? "bg-[var(--accent-soft)] ring-1 ring-[var(--accent)]/35"
-                                : "hover:bg-[var(--bg-hover)]/70"
-                            }`}
-                          >
-                            <div className="flex min-w-0 flex-1 items-center gap-2">
-                              <span
-                                className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[11px] font-semibold tabular-nums"
-                                style={{
-                                  background:
-                                    task.status === "completed" || task.status === "running" || task.status === "verifying"
-                                      ? pathColor
-                                      : task.status === "failed"
-                                        ? "#EF4444"
-                                        : isDark
-                                          ? pal.darkDim
-                                          : pal.lightDim,
-                                  color:
-                                    task.status === "completed" ||
-                                    task.status === "running" ||
-                                    task.status === "verifying" ||
-                                    task.status === "failed"
-                                      ? "#FFFFFF"
-                                      : isDark
-                                        ? "#CBD5E1"
-                                        : "#334155",
-                                }}
-                              >
-                                {task.orderIndex}
-                              </span>
-                              <span className="truncate font-medium text-[var(--text-primary)]">
-                                {task.title}
-                              </span>
-                              {task.deps.length > 0 && (
-                                <span className="hidden md:inline-block shrink-0 font-mono-code text-[10.5px] text-[var(--text-faint)]">
-                                  ← {task.deps.join(", ")}
-                                </span>
-                              )}
-                            </div>
-
-                            <div className="flex shrink-0 items-center gap-2">
-                              {task.rejections > 0 && (
-                                <span className="rounded bg-[var(--status-warn-soft)] px-1.5 py-[1px] text-[10.5px] tabular-nums text-[var(--status-warn)]">
-                                  打回 {task.rejections} 次
-                                </span>
-                              )}
-                              <span
-                                className={`text-[11.5px] ${
-                                  task.status === "completed"
-                                    ? "text-[var(--status-ok)]"
-                                    : task.status === "failed"
-                                      ? "text-[var(--status-err)]"
-                                      : task.status === "running" || task.status === "verifying"
-                                        ? "text-[var(--accent)]"
-                                        : "text-[var(--text-muted)]"
-                                }`}
-                              >
-                                {getTaskStatusLabel(task.status)}
-                              </span>
-                              {task.agentId && (
-                                <button
-                                  type="button"
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    onOpenSubagent(task.agentId!);
-                                  }}
-                                  title="在右侧子代理面板查看实时流"
-                                  className="inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 text-[11px] text-[var(--accent)] hover:bg-[var(--accent-soft)]"
-                                >
-                                  <Cpu className="h-3 w-3" />
-                                  查看
-                                </button>
-                              )}
-                            </div>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          )}
-
-          {/* Selected Node Detail Inspector Strip */}
-          {selectedTask && (
-            <div
-              data-testid="expert-node-inspector"
-              className="border-t border-[var(--border-subtle)] bg-[var(--bg-subtle)]/45 px-3.5 py-2.5 text-[12.5px]"
-            >
-              <div className="flex items-start justify-between gap-2">
-                <div className="min-w-0 flex-1">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="font-semibold text-[var(--text-primary)]">
-                      #{selectedTask.orderIndex} {selectedTask.title}
-                    </span>
-                    <span className="rounded bg-[var(--bg-surface)] px-1.5 py-[1px] text-[11px] text-[var(--text-muted)] border border-[var(--border-subtle)]">
-                      {getTaskStatusLabel(selectedTask.status)}
-                    </span>
-                    {selectedPath && (
-                      <span className="text-[11.5px] text-[var(--text-muted)]">
-                        路径：{selectedPath.name}（
-                        {selectedPath.effectiveTier === "expert" ? "专家" : "轻量"}）
-                      </span>
-                    )}
-                    {selectedTask.rejections > 0 && (
-                      <span className="text-[11.5px] text-[var(--status-warn)] tabular-nums">
-                        打回 {selectedTask.rejections}/{selectedTask.maxRejections}
-                      </span>
-                    )}
-                  </div>
-                  {selectedTask.description && (
-                    <p className="m-0 mt-1 text-[12px] leading-relaxed text-[var(--text-secondary)]">
-                      {selectedTask.description}
-                    </p>
-                  )}
-                  {selectedTask.ownedPaths.length > 0 && (
-                    <div className="mt-1.5 flex flex-wrap items-center gap-1">
-                      <span className="text-[11px] text-[var(--text-faint)]">涉及路径：</span>
-                      {selectedTask.ownedPaths.slice(0, 5).map((p) => (
-                        <span
-                          key={p}
-                          className="rounded bg-[var(--bg-surface)] px-1.5 py-[0.5px] font-mono-code text-[11px] text-[var(--text-secondary)] border border-[var(--border-subtle)]"
-                        >
-                          {p}
-                        </span>
-                      ))}
-                    </div>
-                  )}
-                  {selectedTask.verificationSummary && (
-                    <div className="mt-1.5 flex items-start gap-1.5 text-[11.5px] text-[var(--status-ok)]">
-                      <ShieldCheck className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-                      <span className="break-words">{selectedTask.verificationSummary}</span>
-                    </div>
-                  )}
-                  {selectedTask.lastError && (
-                    <div className="mt-1.5 rounded-lg bg-[var(--status-err-soft)] px-2.5 py-1.5 text-[11.5px] text-[var(--status-err)] break-words">
-                      {selectedTask.lastError}
-                    </div>
-                  )}
-                </div>
-
-                <div className="flex shrink-0 items-center gap-1.5">
-                  {selectedTask.agentId && (
-                    <button
-                      type="button"
-                      onClick={() => onOpenSubagent(selectedTask.agentId!)}
-                      className="inline-flex items-center gap-1 rounded-md border border-[var(--border-default)] bg-[var(--bg-surface)] px-2 py-1 text-[11.5px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
-                    >
-                      <Cpu className="h-3.5 w-3.5 text-[var(--accent)]" />
-                      实时流
-                    </button>
-                  )}
-                  {(selectedTask.status === "failed" || selectedTask.status === "blocked") &&
-                    !isRunning && (
-                      <>
-                        <button
-                          type="button"
-                          disabled={actionBusy}
-                          onClick={() => void handleRetryClick(selectedTask.id, false)}
-                          className="inline-flex items-center gap-1 rounded-md border border-[var(--border-default)] bg-[var(--bg-surface)] px-2 py-1 text-[11.5px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)] disabled:opacity-50"
-                        >
-                          <RotateCcw className="h-3 w-3" />
-                          重试
-                        </button>
-                        {selectedPath?.effectiveTier === "light" && (
-                          <button
-                            type="button"
-                            disabled={actionBusy}
-                            onClick={() => void handleRetryClick(selectedTask.id, true)}
-                            className="inline-flex items-center gap-1 rounded-md bg-[var(--accent)] px-2 py-1 text-[11.5px] font-medium text-[var(--accent-ink)] hover:bg-[var(--accent-hover)] disabled:opacity-50"
-                          >
-                            <ArrowUpRight className="h-3 w-3" />
-                            专家重试
-                          </button>
-                        )}
-                      </>
-                    )}
-                  <button
-                    type="button"
-                    onClick={() => setSelectedTaskId(null)}
-                    aria-label="关闭节点详情"
-                    className="rounded p-1 text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
-                  >
-                    <X className="h-3.5 w-3.5" />
-                  </button>
-                </div>
-              </div>
-            </div>
-          )}
-
-          {/* Card Footer Actions & Live Stats */}
-          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3.5 py-2.5">
-            <div className="flex items-center gap-2.5 text-[12px] text-[var(--text-muted)] min-w-0">
-              {run.filePath && (
-                <button
-                  type="button"
-                  onClick={() => onPreviewFile(run.filePath)}
-                  className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-[12px] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
-                >
-                  <FileText className="h-3.5 w-3.5" />
-                  查看方案详情
-                </button>
-              )}
-              {run.totalWeightedTokens > 0 && (
-                <span className="tabular-nums text-[11.5px] text-[var(--text-faint)]">
-                  消耗 {formatTokens(run.totalWeightedTokens)} 加权 Token
-                </span>
-              )}
-              {run.lastError && run.status === "failed" && !selectedTask && (
-                <span className="truncate text-[11.5px] text-[var(--status-err)]">
-                  {run.lastError}
-                </span>
-              )}
-            </div>
-
-            <div className="flex shrink-0 items-center gap-2">
-              {isPendingApproval && (
-                <>
-                  <button
-                    type="button"
-                    disabled={actionBusy}
-                    onClick={() => void onDismiss(run.runId)}
-                    className="rounded-lg border border-[var(--border-default)] bg-[var(--bg-surface)] px-2.5 py-1 text-[12.5px] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] disabled:opacity-50"
-                  >
-                    取消
-                  </button>
-                  <button
-                    type="button"
-                    disabled={actionBusy}
-                    onClick={onRequestRevision}
-                    className="rounded-lg border border-[var(--border-default)] bg-[var(--bg-surface)] px-2.5 py-1 text-[12.5px] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] disabled:opacity-50"
-                  >
-                    修改计划
-                  </button>
-                  <button
-                    type="button"
-                    data-testid="expert-execute-btn"
-                    disabled={actionBusy || isBusy}
-                    onClick={() => void handleExecuteClick()}
-                    className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--accent)] px-3.5 py-1 text-[12.5px] font-medium text-[var(--accent-ink)] hover:bg-[var(--accent-hover)] disabled:opacity-50"
-                  >
-                    {actionBusy ? (
-                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                    ) : (
-                      <Play className="h-3.5 w-3.5 fill-current" />
-                    )}
-                    确认并开始执行
-                  </button>
-                </>
-              )}
-
-              {isRunning && (
-                <button
-                  type="button"
-                  data-testid="expert-cancel-btn"
-                  disabled={actionBusy}
-                  onClick={() => void handleCancelClick()}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--status-err)]/40 bg-[var(--status-err-soft)] px-3 py-1 text-[12.5px] font-medium text-[var(--status-err)] hover:opacity-90 disabled:opacity-50"
-                >
-                  <Square className="h-3 w-3 fill-current" />
-                  中止执行
-                </button>
-              )}
-            </div>
-          </div>
-        </div>
+    <div ref={box} className="task-recovery">
+      {task.developmentDone && (
+        <p>开发已完成{command?.exitCode === 0 && !command.timedOut && !command.cancelled && (!command.tests || command.tests.status==="valid") ? " · 验收命令已通过" : ""}</p>
       )}
+      {task.question && <p>等待{task.question.owner === "user" ? "用户" : "主代理"}答复</p>}
+      {pause.action === "answer" && (
+        <textarea
+          aria-label="输入回复"
+          rows={2}
+          placeholder="输入回复…"
+          value={answer}
+          onChange={(e) => setAnswer(e.target.value)}
+        />
+      )}
+      {extend && a && <p>继续将追加 {a.minutes} 分钟与 {formatTokens(run.executionConfig?.runTokenLimit ?? 5000000)} 加权 Token，仍受会话限制。</p>}
+      {error && <p role="alert">{error}</p>}
+      <div className="task-controls justify-end">
+        {pause.action === "verify" && run.executionConfig?.verificationMode !== "command_only" && (
+          <>
+            <button onClick={() => setChange(!change)}>{change ? "取消更换" : "更换验收模型"}</button>
+            {change && (
+              <select
+                aria-label="验收模型"
+                value={route ? `${route.provider}/${route.modelId}` : ""}
+                onChange={(e) => {
+                  const m = models.find((m) => `${m.provider}/${m.id}` === e.target.value);
+                  choose(
+                    m
+                      ? {
+                          provider: m.provider,
+                          modelId: m.id,
+                          thinkingLevel: m.thinkingLevels.includes("low") ? "low" : m.thinkingLevels[0],
+                        }
+                      : undefined,
+                  );
+                }}
+              >
+                <option value="">选择模型</option>
+                {models
+                  .filter((m) => m.available)
+                  .map((m) => (
+                    <option key={`${m.provider}/${m.id}`} value={`${m.provider}/${m.id}`}>
+                      {m.provider} / {m.name}
+                    </option>
+                  ))}
+              </select>
+            )}
+          </>
+        )}
+        {task.id === "@final" && pause.action === "finalize" && pause.reason === "defect" && (
+          <button disabled={busy} onClick={() => void resume("repair")}>
+            定向修复一次
+          </button>
+        )}
+        {pause.action === "repair" && run.paths.find((p) => p.id === task.pathId)?.effectiveTier === "light" && (
+          <button disabled={busy} onClick={() => void resume("repair_expert")}>
+            {labels.repair_expert}
+          </button>
+        )}
+        <button
+          className="primary"
+          disabled={busy || (change && !route) || (pause.action === "answer" && !answer.trim())}
+          onClick={() => void resume(pause.action)}
+        >
+          {extend ? "追加预算并继续" : labels[pause.action]}
+        </button>
+      </div>
     </div>
   );
-};
+}
+
+function tint(run:ExpertRunState,id:string) {
+  const index=run.paths.find(p=>p.id===id)?.colorIndex??0;
+  return { "--lane":["#447bcc","#169587","#8870c8","#b57a24","#508d51","#53869e"][index%6] } as React.CSSProperties;
+}
+
+function DependencyGraph({run,actions}:{run:ExpertRunState;actions:(task:ExpertPlanTask)=>React.ReactNode}) {
+  const container=useRef<HTMLDivElement>(null);
+  const [size,resize]=useState(0);
+  const [viewport,setViewport]=useState(window.innerHeight);
+  const [large,expand]=useState(false);
+  const [selected,select]=useState<string>();
+  const [font,refresh]=useState(0);
+  const [view,setView]=usePanel(run.sessionId+":"+run.runId+":view5",{scale:0,x:0,y:0,width:0});
+  const arrow=useId().replace(/:/g,"");
+  const drag=useRef<{x:number;y:number;dx:number;dy:number}|undefined>(undefined);
+  const signature=JSON.stringify(run.tasks.map(t=>[t.id,t.title,t.pathId,t.deps,t.orderIndex]));
+  React.useLayoutEffect(()=>{
+    const el=container.current!;
+    const measure=()=>{resize(el.clientWidth);setViewport(window.innerHeight)};
+    const observer=new ResizeObserver(measure);
+    window.addEventListener("resize",measure);
+    observer.observe(el);
+    resize(el.clientWidth);
+    void document.fonts.ready.then(()=>refresh(n=>n+1));
+    if (large) el.focus({preventScroll:true});
+    return ()=>{observer.disconnect();window.removeEventListener("resize",measure)};
+  },[large]);
+  const geometry=useMemo(()=>{
+    const layout=computeDagLayout(run.paths,run.tasks);
+    const layers=Math.max(...layout.nodes.map(n=>n.layer))+1;
+    const rows=Math.max(...layout.nodes.map(n=>layout.nodes.filter(x=>x.layer===n.layer).length));
+    const vertical=size<layers*204;
+    const w=vertical?Math.max(154,Math.min(208,(size-40)/rows-10)):194;
+    const ctx=document.createElement("canvas").getContext("2d")!;
+    ctx.font="14px "+getComputedStyle(document.body).fontFamily;
+    const lines=layout.nodes.map(n=>Math.ceil(ctx.measureText(n.task.title).width/(w-24)));
+    const h=44+20*Math.min(4,Math.max(2,...lines));
+    const gap=vertical?10:20;
+    const width=vertical?rows*(w+gap)-gap+32:layers*(w+36)-36+24;
+    const height=vertical?layers*(h+32)-32+20:rows*(h+gap)-gap+32;
+    for (const n of layout.nodes) {
+      const level=layout.nodes.filter(x=>x.layer===n.layer);
+      const offset=level.indexOf(n)-(level.length-1)/2;
+      n.x=vertical?width/2+offset*(w+gap):12+w/2+n.layer*(w+36);
+      n.y=vertical?10+h/2+n.layer*(h+32):height/2+offset*(h+gap);
+    }
+    return {...layout,width,height,w,h,vertical};
+  },[signature,size,font]);
+  const {width,height,w,h,vertical,nodes,edges}=geometry;
+  const limit=large?viewport-148:Math.max(165,Math.min(580,viewport-352,Math.max(240,height+15)));
+  const fit=Math.max(.08,Math.min(1,(size-8)/width,limit/height));
+  const manual=view.width===size && !!view.scale;
+  const scale=manual?view.scale:fit, x=manual?view.x:0,y=manual?view.y:0;
+  const zoom=(s:number)=>setView({width:size,scale:Math.min(3,Math.max(.08,s)),x:x*s/scale,y:y*s/scale});
+  const focus=(id?:string)=>container.current?.querySelectorAll<HTMLButtonElement>(".hpd-node")[nodes.findIndex(n=>n.task.id===id)]?.focus({preventScroll:true});
+  const close=()=>{focus(selected);select(undefined)};
+  const current=run.tasks.find(t=>t.id===selected);
+  const path=run.paths.find(p=>p.id===current?.pathId);
+  const related=new Set([selected]);
+  for (const {from,to} of edges) if ([from.task.id,to.task.id].includes(selected??"")) {related.add(from.task.id);related.add(to.task.id);}
+  const graph=<div className={"hpd-graph"+(large?" hpd-overlay":"")} onKeyDown={e=>{
+    if (e.key==="Escape") {e.stopPropagation(); if(selected) close(); else expand(false);}
+  }}>
+    <div ref={container} className="hpd-stage" tabIndex={0} aria-label="任务依赖关系" style={{height:limit+48}}
+      onPointerDown={e=>{
+        if ((e.target as Element).closest("button")) return;
+        e.currentTarget.setPointerCapture(e.pointerId);
+        drag.current={x:e.clientX,y:e.clientY,dx:x,dy:y};
+      }}
+      onPointerMove={e=>{
+        const p=drag.current;
+        if (p && e.buttons) setView({width:size,scale,x:p.dx+e.clientX-p.x,y:p.dy+e.clientY-p.y});
+      }}
+      onPointerUp={e=>{const p=drag.current; if (p && Math.hypot(e.clientX-p.x,e.clientY-p.y)<4) close();drag.current=undefined;}}
+      onLostPointerCapture={()=>{drag.current=undefined}}>
+      <div className="hpd-board" style={{width,height,transform:"translate(-50%,-50%) translate("+x+"px,"+y+"px) scale("+scale+")"}}>
+        <svg width={width} height={height} aria-label="任务依赖关系">
+          <defs><marker id={arrow} markerWidth="7" markerHeight="7" refX="6" refY="3" orient="auto"><path d="M0 0L6 3L0 6Z" fill="context-stroke"/></marker></defs>
+          {edges.map(({from:a,to:b,kind})=>{
+            const jump=b.layer-a.layer>1;
+            const start=vertical?[a.x,a.y+h/2]:[a.x+w/2,a.y];
+            const end=vertical?[b.x,b.y-h/2-2]:[b.x-w/2-2,b.y];
+            const [sx,sy]=start,[ex,ey]=end;
+            const d=vertical?(jump?"V"+(sy+12)+"H"+(sx<width/2?6:width-6)+"V"+(ey-10)+"H"+ex:"C"+sx+" "+(sy+18)+" "+ex+" "+(ey-18)+" "+end):
+              jump?"H"+(sx+14)+"V"+(sy<height/2?6:height-6)+"H"+(ex-12)+"V"+ey:"C"+(sx+20)+" "+sy+" "+(ex-20)+" "+ey+" "+end;
+            const active=selected===a.task.id||selected===b.task.id;
+            return <path key={a.task.id+"/"+b.task.id} style={tint(run,a.task.pathId)} fill="none"
+              d={"M"+start+d+(jump?"L"+end:"")} markerEnd={"url(#"+arrow+")"} strokeWidth={active?2:1.3}
+              stroke={active?"var(--accent)":a.task.pathId===b.task.pathId?"var(--lane)":"var(--text-faint)"} strokeDasharray={kind==="seq"?"4 4":undefined}>
+              <title>{kind==="seq"?"路径顺序":"前置依赖"}</title></path>;
+          })}
+        </svg>
+        {nodes.map(n=>{
+          const t=run.tasks.find(t=>t.id===n.task.id)!;
+          return <button key={t.id} className="hpd-node" aria-pressed={selected===t.id} title={t.title}
+            style={{...tint(run,t.pathId),top:n.y-h/2,left:n.x-w/2,width:w,height:h,opacity:selected&&!related.has(t.id)?.58:1}}
+            onFocus={()=>{
+              if (Math.abs((n.x-width/2)*scale+x)+w*scale/2>size/2 || Math.abs((n.y-height/2)*scale+y)+h*scale/2>limit/2)
+                setView({width:size,scale,x:(width/2-n.x)*scale,y:(height/2-n.y)*scale});
+            }}
+            onClick={()=>select(t.id)}
+            onKeyDown={e=>{
+              if (!e.key.startsWith("Arrow")) return;
+              e.preventDefault();
+              const horizontal=["ArrowRight","ArrowLeft"].includes(e.key);
+              const sign=["ArrowRight","ArrowDown"].includes(e.key)?1:-1;
+              const candidates=nodes.map(m=>({id:m.task.id,d:sign*(horizontal?m.x-n.x:m.y-n.y),off:Math.abs(horizontal?m.y-n.y:m.x-n.x)}))
+                .filter(m=>m.d>0).sort((a,b)=>a.d+a.off*1.5-b.d-b.off*1.5);
+              if(candidates.length) focus(candidates[0].id);
+            }}>
+            <span>{t.orderIndex}. {t.title}</span>
+            <small><b>{pathLetter(run,t.pathId)}</b> <span style={{color:tone(t)}}>{getTaskStatusLabel(t.status)}</span></small>
+          </button>;
+        })}
+      </div>
+      <div className="hpd-zoom">
+        <button aria-label="缩小" onClick={()=>zoom(scale/1.2)}><Minus size={15}/></button>
+        <button aria-label="回到 100%" onClick={()=>zoom(1)}>{Math.round(scale*100)}%</button>
+        <button aria-label="放大" onClick={()=>zoom(scale*1.2)}><Plus size={15}/></button>
+        <button aria-label="适应窗口" onClick={()=>setView({width:size,scale:0,x:0,y:0})}><Scan size={15}/></button>
+        <button aria-label={large?"退出大图":"放大查看"} onClick={()=>expand(!large)}>{large?<Minimize2 size={15}/>:<Maximize2 size={15}/>}</button>
+      </div>
+    </div>
+    {current && <section className="hpd-detail">
+      <strong>{current.title}</strong>
+      <p>{pathLetter(run,current.pathId)} · {current.executionRoute??path?.resolvedModelLabel??path?.effectiveTier} · {getTaskStatusLabel(current.status)}</p>
+      <p>{current.pause?.message??current.lastError??current.verificationSummary??run.tasks.filter(t=>current.deps.includes(t.id)&&t.status!=="completed").map(t=>"等待 "+t.title).join("、")}</p>
+      {actions(current)}
+    </section>}
+  </div>;
+  return large?createPortal(graph,document.body):graph;
+}
+
+export function ExpertDagCard(props:ExpertDagCardProps) {
+  const {run}=props, key=run.sessionId+":"+run.runId+":v5";
+  const legacy=run.schemaVersion!==3;
+  const done=legacy||run.status==="completed"||run.status==="cancelled";
+  const pending=!legacy&&run.status==="pending_approval";
+  const running=!legacy&&run.status==="running";
+  const [collapsed,collapse]=usePanel(key+":collapsed:"+done,done);
+  const [graph,showGraph]=usePanel(key+":graph",false);
+  const [details,showDetails]=useState(false);
+  const [busy,setBusy]=useState(false);
+  const [chosen,choose]=useState("");
+  const [now,tick]=useState(Date.now);
+  React.useEffect(()=>{if(running){const timer=setInterval(()=>tick(Date.now()),1000);return ()=>clearInterval(timer)}},[running]);
+  const tasks=[...run.tasks].sort((a,b)=>a.orderIndex-b.orderIndex);
+  const stages=run.finalTask?[...tasks,run.finalTask]:tasks;
+  const pauses=done?[]:stages.filter(t=>t.pause).sort((a,b)=>a.pause!.at-b.pause!.at);
+  const active=pauses.find(t=>t.pause!.id===chosen)??pauses[0];
+  const complete=tasks.filter(t=>t.status==="completed").length;
+  const many=tasks.length>1;
+  const a=run.autonomy,cfg=run.executionConfig??run.strategy?.config;
+  const secs=Math.max(0,Math.floor(((run.completedAt??now)-(run.startedAt??now))/1000));
+  const phases={integrating:"集成中",repairing:"最终修复中",reviewing:"最终验收中",applying:"正在应用",waiting:"等待处理",stopping:"正在停止"};
+  const statuses={pending_approval:"待批准",running:"执行中",completed:"已完成",failed:"未交付",paused:"已暂停",cancelled:"已停止"};
+  const status=legacy?"历史记录":running && run.phase && !(run.phase==="waiting"&&tasks.some(t=>t.status==="running"))?phases[run.phase]:statuses[run.status];
+  const retry=stages.find(t=>t.recovery);
+  const stats=developmentStats(run);
+  const cache=(a?.cacheRead??0)+(a?.input??0);
+  const guard=useRef(false);
+  async function act(fn:(id:string)=>Promise<void>){
+    if (guard.current) return;
+    guard.current=true;setBusy(true);
+    try {await fn(run.runId)} finally {guard.current=false;setBusy(false)}
+  }
+  function open(t:ExpertPlanTask,review=false) {
+    const raw=t.reviews?.at(-1);
+    const d=t.dispatches?.findLast(d=>review?d.executionId===raw?.id:["开发","最终修复","冲突处理"].includes(d.role));
+    const cmd=t.commandRecords?.at(-1);
+    const commandFirst=review && cmd && (!raw || cmd.finishedAt>raw.at && (!cmd.tests || cmd.tests.status!=="valid" || cmd.exitCode!==0));
+    if (commandFirst) {
+      props.onOpenSubagent("",{sessionId:run.sessionId,runId:run.runId,taskId:t.id,pathId:t.pathId,agentId:"",role:"命令",
+        attemptId:cmd.attemptId,executionId:cmd.id});
+      return;
+    }
+    const agent=d?.agentId??(review?raw?.agentId??t.reviewerId:t.agentId)??"";
+    const locator:ExpertLocator=d??{sessionId:run.sessionId,runId:run.runId,taskId:t.id,pathId:t.pathId,agentId:agent,
+      role:review?raw?"验收":"命令":"开发",attemptId:(review?raw?.attemptId??cmd?.attemptId:t.attemptId)??"",
+      executionId:review?raw?.id??cmd?.id??"":t.lastExecutionId??""};
+    props.onOpenSubagent(agent,locator);
+  }
+  const actions=(t:ExpertPlanTask)=><div className="task-controls">
+    {t.agentId && <button onClick={()=>open(t)}>查看执行</button>}
+    {(t.reviewerId||t.reviews?.length||t.commandRecords?.length)?<button onClick={()=>open(t,true)}>查看验收</button>:null}
+  </div>;
+  const config=<section className="hpd-detail">
+    <strong>{pending?"核对计划":"运行详情"}</strong>
+    <p>{run.executionMode==="full"?"完全权限":"常规权限"} · {run.isolationMode==="git_worktree"?"隔离工作树":"共享工作区"} · {cfg?.verificationMode} · 阈值 {cfg?.reviewThreshold??"未记录"} · 并发上限 {cfg?.maxConcurrentPaths??"未记录"}</p>
+    {a&&<><p>计划上限 {a.minutes} 分钟 · {formatTokens(a.tokenLimit)} 加权 Token {a.remainingSession!==undefined&&" · 会话可用 "+formatTokens(a.remainingSession)}</p>
+    {!pending&&<>
+      <p>批准 {a.approvals} 次 · 人工介入 {a.interventions} 次 · 自动恢复 {a.recoveries} 次</p>
+      <p>图上并行 {run.strategy?run.strategy.parallel?"有":"无":"未知"} · 预计峰值 {run.strategy?.scheduledPeak??"未知"} · 实际开发 {stats?"峰值 "+stats.peak+" · 重叠 "+(stats.overlap/1000).toFixed(2)+" 秒":"未知"}</p>
+      {["开发","验收","技术协调","仲裁","最终修复","总验收"].map(role=>{
+        const stat=roleStats(run,role);
+        return stat.calls?<p key={role}>{role} · {stat.instances} 个实例 · {stat.calls} 次派发 · 同任务追加 {stat.repeated} 次 · 跨任务复用 {stat.possible?stat.continued+"/"+stat.possible:"不适用"}</p>:null;
+      })}
+      <p>子代理 {a.usageUnknown?"用量未知":formatTokens(run.totalWeightedTokens)+" 加权 Token"} · {Object.values(run.usageByAgent??{}).some(v=>v.costSource==="estimated")?"含估算费用":"记录费用"} {run.totalCostUsd?"$"+run.totalCostUsd.toFixed(3):"未知"} · 规划费用未计入</p>
+      <p>未缓存输入 {a.input??"未知"} · 缓存读取 {a.cacheRead??"未知"} · 写入 {a.cacheWrite??"未知"} · 输出 {a.output??"未知"} · 读取占比 {cache?((a.cacheRead??0)*100/cache).toFixed(1)+"%":"未知"}</p>
+    </>}</>}
+    {pending&&cfg&&<p>专家 {cfg.expertRoute?.modelId} · {cfg.expertRoute?.thinkingLevel??"默认"}　轻量 {cfg.lightRoute?.modelId} · {cfg.lightRoute?.thinkingLevel??"默认"}　验收 {cfg.reviewerRoute?.modelId??cfg.lightRoute?.modelId} · {cfg.reviewerRoute?.thinkingLevel??cfg.lightRoute?.thinkingLevel??"默认"}</p>}
+    {run.paths.map(p=><div className="task-line" key={p.id}><span>{pathLetter(run,p.id)}　{p.name}</span>
+      {pending?<select aria-label={p.name+"执行模型"} value={p.effectiveTier} onChange={e=>void props.onTogglePathTier(run.runId,p.id,e.target.value as ExpertTier)}>
+        <option value="light">轻量模型</option><option value="expert">专家模型</option>
+      </select>:null} {p.resolvedModelLabel}</div>)}
+    {stages.map(t=><div key={t.id} className="hpd-audit">
+      <strong>{pathLetter(run,t.pathId)} {t.title}</strong> {t.executionRoute}
+      <p>{t.ownedPaths.join("、")||"范围未细分"} {t.acceptanceCommand && <code>{t.acceptanceCommand}</code>}</p>
+      {t.testPolicy&&<p>真实测试 · {t.testPolicy.format} · 至少 {t.testPolicy.minimum??1} 项 {t.testPolicy.report}</p>}
+      {t.acceptanceItems?.map(i=><p key={i.id}>{i.required?"必要":"可选"} · {i.description} · {i.evidence}</p>)}
+      {actions(t)}
+      {t.dispatches?.map(d=><button key={d.executionId} onClick={()=>props.onOpenSubagent(d.agentId,d)}>{d.role} · {d.reused?"续跑":"新建"} · {d.route} · {d.tokens??"未知"} 加权 Token</button>)}
+      {t.commandRecords?.map(c=><p key={c.id}>{c.command} · 退出码 {c.exitCode} {c.tests?.reason} · {c.digest}</p>)}
+      {t.history?.map((s,n)=><p key={n}>{s}</p>)}
+    </div>)}
+    {!run.finalTask&&run.finalItems?.map(i=><p key={i.id}>最终验收 · {i.description} · {i.evidence}</p>)}
+    {run.finalCommand&&<code>{run.finalCommand}</code>}
+    {run.finalTestPolicy&&<p>终验真实测试 · {run.finalTestPolicy.format} · 至少 {run.finalTestPolicy.minimum??1} 项 {run.finalTestPolicy.report}</p>}
+    {run.preconditions?.map(x=><p key={x}>前提 · {x}</p>)}
+    {run.exclusions?.map(x=><p key={x}>排除 · {x}</p>)}
+    {run.issues?.map(i=><p key={i.id}>{i.resolved?"已解决":"未关闭"} · {i.description} {i.location} · {i.evidence}</p>)}
+    {!pending&&<details><summary>操作记录与配置</summary><pre>{JSON.stringify({build:a?.build,extension:a?.extension,protocol:run.strategy?.protocol,config:cfg,usage:run.usageByAgent,changes:run.strategy?.reasons,proposed:run.strategy?.proposed,edges:run.strategy?.edges,dispatches:stages.flatMap(t=>t.dispatches??[]),events:a?.events,fingerprint:a?.deliveryFingerprint},null,2)}</pre></details>}
+    <button onClick={()=>props.onPreviewFile(run.filePath)}>查看方案详情</button>
+    <button onClick={()=>void navigator.clipboard.writeText(JSON.stringify({steps:tasks.length,status,stats,usage:run.totalWeightedTokens,approvals:a?.approvals,interventions:a?.interventions}))}>复制脱敏摘要</button>
+  </section>;
+  return <section className="expert-progress" data-testid="expert-run" data-status={run.status}>
+    <header className="hpd-head">
+      <button className="task-heading" aria-expanded={!collapsed} onClick={()=>collapse(!collapsed)}>
+        <ChevronRight size={15} style={{transform:collapsed?"none":"rotate(90deg)"}}/><strong title={run.title}>{run.title}</strong>
+        <span>{status}</span><span>{complete}/{tasks.length}{run.startedAt?" · "+Math.floor(secs/60)+"分"+secs%60+"秒":""}</span>
+      </button>
+      {!collapsed && many&&<div className="hpd-tabs">
+        <button aria-pressed={!graph} onClick={()=>showGraph(false)}>列表</button>
+        <button aria-pressed={graph} onClick={()=>showGraph(true)}>依赖图</button>
+      </div>}
+      {!collapsed&&!pending&&<button aria-label="运行详情" title="运行详情" aria-expanded={details} onClick={()=>showDetails(!details)}><Ellipsis size={16}/></button>}
+    </header>
+    {!collapsed&&<div className="task-body">
+      {pending&&<p>{run.summary} · {run.executionMode==="full"?"完全权限":"常规权限"} · {a?.preflight??"等待运行检查"}</p>}
+      {running&&<progress aria-label="已完成步骤" value={complete} max={tasks.length}/>}
+      {graph&&many?<DependencyGraph run={run} actions={actions}/>:tasks.map(t=>
+        <div key={t.id} className="hpd-row" style={tint(run,t.pathId)}>
+          {many&&<><b>{pathLetter(run,t.pathId)}</b><span>{t.orderIndex}</span></>}
+          <span>{t.title}</span><span style={{color:tone(t)}}>{getTaskStatusLabel(t.status)}</span>
+          <div>{t.agentId?<button aria-label={"查看 "+t.title} onClick={()=>open(t)}>查看</button>:
+            t.reviews?.length||t.reviewerId||t.commandRecords?.length?<button onClick={()=>open(t,true)}>查看验收</button>:null}</div>
+        </div>)}
+      {details&&config}
+      {done&&!props.hasDelivery&&run.finalSummary&&<details><summary>历史交付</summary><MarkdownView content={run.finalSummary}/></details>}
+      {pending&&<div className="task-controls">
+        <button onClick={()=>showDetails(!details)} aria-expanded={details}>核对计划</button>
+        <button disabled={busy} onClick={()=>void act(props.onDismiss)}>放弃</button>
+        <button onClick={props.onRequestRevision}>{props.editing?"取消修改":"修改计划"}</button>
+        <button className="primary" disabled={busy||props.isBusy||props.editing||!!run.strategy&&!a?.preflight?.startsWith("已检查")||!!a?.preflight&&!a.preflight.startsWith("已检查")} onClick={()=>void act(props.onExecute)}>开始执行</button>
+      </div>}
+    </div>}
+    {retry&&<p className="hpd-note" role="status">{retry.recovery?.reason} · 正在继续{retry.id==="@final"?"最终验收":"第 "+retry.orderIndex+" 步"}</p>}
+    {active&&<div className="hpd-note">
+      {pauses.length>1&&<label>{pauses.length} 项需要处理 <select aria-label="待处理步骤" value={active.pause!.id} onChange={e=>choose(e.target.value)}>
+        {pauses.map(t=><option key={t.id} value={t.pause!.id}>{t.title}</option>)}</select></label>}
+      <p>{active.title} · {active.question?.text??active.pause!.message??active.lastError}</p>
+      {active.pause?.reason==="defect"&&<>
+        <p>已尝试修复 {active.repairs??0} 次 {active.confidence!==undefined&&" · "+active.confidence+" 分"}</p>
+        {active.checks?.map(c=>{
+          const item=active.acceptanceItems?.find(i=>i.id===c.id);
+          return <p key={c.id}>{item?.required?"必要":"可选"} · {c.status==="failed"?"未通过":c.status==="passed"?"通过":"待核实"} · {item?.description} {c.evidence}</p>;
+        })}
+      </>}
+      {active.question?.owner==="supervisor"&&running?<p>正在协调技术问题</p>:
+        <Recovery key={active.pause!.id} run={run} task={active} models={props.models} focus={props.focusPause}/>}
+      {actions(active)}
+    </div>}
+    {!active&&run.lastError&&<p className="hpd-note">{run.lastError}</p>}
+    {running&&<div className="task-controls justify-end px-3"><button disabled={busy||run.phase==="stopping"&&!run.lastError} onClick={()=>void act(props.onCancel)}>{run.phase==="stopping"&&!run.lastError?"正在停止…":"停止执行"}</button></div>}
+  </section>;
+}

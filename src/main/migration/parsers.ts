@@ -1,4 +1,4 @@
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { closeSync, existsSync, openSync, readSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import type { MigrationSourceId } from "@shared/ipc";
 import { safeSlice, sanitizeUnicodeText } from "../safe-compaction";
@@ -326,23 +326,71 @@ function isCodexBoilerplateUserText(text: string): boolean {
   return CODEX_BOILERPLATE_PREFIXES.some((prefix) => lower.startsWith(prefix));
 }
 
+// Read a stable prefix of the file. Screenshot-heavy rollouts can be hundreds
+// of MiB, but the importer only needs one event at a time, never all image bytes.
+function* codexRecords(path: string, bytes: number): Generator<Record<string, unknown>> {
+  const fd = openSync(path, "r");
+  const chunk = Buffer.allocUnsafe(256 * 1024);
+  const maxRecord = 128 * 1024 * 1024;
+  let pending: Buffer[] = [];
+  let size = 0;
+  const finish = () => {
+    // A pathological record must not hide all the other turns in the same file.
+    if (size > maxRecord) {
+      pending = [];
+      size = 0;
+      return {type:"oversize_record"};
+    }
+    const raw = pending.length === 1 ? pending[0].toString("utf8") : Buffer.concat(pending, size).toString("utf8");
+    pending = [];
+    size = 0;
+    if (!raw.trim()) return null;
+    return safeJsonParse(raw.replace(/^\ufeff/, ""));
+  };
+  try {
+    while (bytes > 0) {
+      const count = readSync(fd, chunk, 0, Math.min(chunk.length, bytes), null);
+      if (!count) break;
+      bytes -= count;
+      let start = 0;
+      const data = chunk.subarray(0, count);
+      while (start < count) {
+        const newline = data.indexOf(10, start);
+        const end = newline < 0 ? count : newline;
+        const part = data.subarray(start, end);
+        size += part.length;
+        if (newline < 0) {
+          if (size <= maxRecord) pending.push(Buffer.from(part));
+          else pending = [];
+          break;
+        }
+        pending.push(part);
+        const record = finish();
+        if (record) yield record;
+        start = end + 1;
+      }
+    }
+    if (size) {
+      const last = finish();
+      if (last) yield last;
+    }
+  } finally {
+    closeSync(fd);
+  }
+}
+
 export function parseCodexSession(filePath: string): NormalizedSession | null {
-  let stat;
   try {
-    stat = statSync(filePath);
-    if (!stat.isFile() || stat.size === 0 || stat.size > MAX_JSONL_BYTES) return null;
+    return readCodexSession(filePath);
   } catch {
+    // A file may have been moved, truncated, or become unreadable during a scan.
     return null;
   }
+}
 
-  let rawText: string;
-  try {
-    rawText = readFileSync(filePath, "utf8").replace(/^\ufeff/, "");
-  } catch {
-    return null;
-  }
-
-  const lines = rawText.split(/\r?\n/);
+function readCodexSession(filePath: string): NormalizedSession | null {
+  const stat = statSync(filePath);
+  if (!stat.isFile() || stat.size === 0) return null;
   const fallbackId = basename(filePath, ".jsonl");
   let sourceId = fallbackId;
   let cwd: string | null = null;
@@ -361,11 +409,12 @@ export function parseCodexSession(filePath: string): NormalizedSession | null {
     return joined || undefined;
   };
 
-  for (const line of lines) {
-    if (!line.trim()) continue;
-    const obj = safeJsonParse(line);
-    if (!obj) continue;
-
+  for (const obj of codexRecords(filePath, stat.size)) {
+    if (obj.type === "oversize_record") {
+      messages.push({role:"assistant", timestamp:updatedAt || stat.mtimeMs, text:"[迁移提示] 一条原始记录超过 128 MiB，已跳过该条，请在源文件中查看。"});
+      pendingThinking = [];
+      continue;
+    }
     const ts = parseTimestamp(obj.timestamp, stat.mtimeMs);
     if (ts < createdAt) createdAt = ts;
     if (ts > updatedAt) updatedAt = ts;
@@ -414,7 +463,8 @@ export function parseCodexSession(filePath: string): NormalizedSession | null {
     if (itemType === "message") {
       const role = String(payload.role ?? "");
       if (role !== "user" && role !== "assistant") continue;
-      const text = extractTextFromContent(payload.content).trim();
+      const imageCount = Array.isArray(payload.content) ? payload.content.filter(c=>c?.type === "input_image").length : 0;
+      const text = [extractTextFromContent(payload.content).trim(), imageCount ? "[原记录含 " + imageCount + " 张图片，迁移仅保留文字]" : ""].filter(Boolean).join("\n");
       if (!text) continue;
 
       if (role === "user") {

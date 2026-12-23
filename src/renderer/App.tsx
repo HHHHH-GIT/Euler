@@ -1,3 +1,5 @@
+import { ReadingSession } from "./components/Reading";
+import { forgetPanels, useReadingPosition } from "./components/Reading";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   PanelRight,
@@ -8,14 +10,12 @@ import {
   X,
   Undo2,
   Trash2,
-  Sparkles,
 } from "lucide-react";
 import type {
   AppBootstrapState,
   AttachmentItem,
   ChatContentBlock,
   ChatMessage,
-  ExpertModeConfig,
   ExpertRunState,
   ExpertTier,
   HostPushEvent,
@@ -109,7 +109,7 @@ function applySubagentEvent(
       b.kind === "thinking" && b.isStreaming ? { ...b, isStreaming: false, endedAt: b.endedAt ?? now } : b,
     );
     if (!blocks.some((b) => b.kind === "user_message" && b.id === event.itemId)) {
-      blocks.push({
+      blocks.push({ executionId:event.executionId,
         kind: "user_message",
         id: event.itemId,
         text: event.text,
@@ -138,7 +138,7 @@ function applySubagentEvent(
         blocks[idx] = { ...existing, text: existing.text + event.delta, isStreaming: true };
       }
     } else {
-      blocks.push({
+      blocks.push({ executionId:event.executionId,
         kind: "thinking",
         id: event.itemId,
         text: event.delta,
@@ -168,7 +168,7 @@ function applySubagentEvent(
         blocks[idx] = { ...existing, text: existing.text + event.delta };
       }
     } else {
-      blocks.push({ kind: "text", id: event.itemId, text: event.delta });
+      blocks.push({ executionId:event.executionId, kind: "text", id: event.itemId, text: event.delta });
     }
     const tail = event.delta.replace(/\s+/g, " ").trim();
     return {
@@ -193,7 +193,7 @@ function applySubagentEvent(
         blocks[idx] = { ...existing, toolName: event.toolName, args: event.args };
       }
     } else {
-      blocks.push({
+      blocks.push({ executionId:event.executionId,
         kind: "tool",
         callId: event.callId,
         toolName: event.toolName,
@@ -325,9 +325,11 @@ export function App() {
   const [pendingQuestions, setPendingQuestions] = useState<UserQuestionRequest[]>([]);
   const [pendingPlan, setPendingPlan] = useState<PlanProposal | null>(null);
   const [executingPlan, setExecutingPlan] = useState(false);
+  const [resumeChoices, setResumeChoices] = useState<string[]>([]);
+  const [focusPause, focusRecovery] = useState<{id:string; at:number}>();
   const [expertRuns, setExpertRuns] = useState<ExpertRunState[]>([]);
   const [expertEntranceTick, setExpertEntranceTick] = useState(0);
-  const prevExpertEnabledRef = useRef<boolean | null>(null);
+  const finishEntrance = useCallback(() => setExpertEntranceTick(0), []);
   const [memoryStatus, setMemoryStatus] = useState<MemoryPipelineStatus | null>(null);
 
   // UI Chrome state
@@ -335,11 +337,13 @@ export function App() {
   const [settingsTab, setSettingsTab] = useState<SettingsTabId>("models");
   const [onboardingStep, setOnboardingStep] = useState<1 | 2 | 3 | null>(null);
   const onboardingCheckedRef = useRef(false);
+  useEffect(() => { if (activeView !== "chat") finishEntrance(); }, [activeView, finishEntrance]);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [rightOpen, setRightOpen] = useState(true);
   const [leftWidth, setLeftWidth] = useState(284);
   const [rightWidth, setRightWidth] = useState(440);
   const [workbenchTab, setWorkbenchTab] = useState<WorkbenchTab>("files");
+  const [locator,locate]=useState<import("@shared/ipc").ExpertLocator>();
   const [selectedSubagentId, setSelectedSubagentId] = useState<string | null>(null);
   const [refreshTick, setRefreshTick] = useState(0);
   const [isMaximized, setIsMaximized] = useState(false);
@@ -407,6 +411,9 @@ export function App() {
   const chatStreamRef = useRef<VirtualizedChatStreamHandle>(null);
   const composerInputRef = useRef<HTMLTextAreaElement>(null);
   const stickToBottomRef = useRef(true);
+  const sessionRef = useRef("");
+  const [revision, setRevision] = useState<ExpertRunState|null>(null);
+  const reading = useReadingPosition(state && activeView === "chat" ? `${state.activeSessionId}:main` : "", chatScrollRef, stickToBottomRef);
   const switchReqIdRef = useRef(0);
   const [switchingSessionFile, setSwitchingSessionFile] = useState<string | null>(null);
   const [turnNavState, setTurnNavState] = useState<{ turns: TurnNavItem[]; activeIndex: number }>({
@@ -449,6 +456,10 @@ export function App() {
     setPendingDispatchSessionId(null);
     setSwitchingSessionFile(null);
     setExecutingPlan(false);
+    if (sessionRef.current !== boot.activeSessionId) {
+      setExpertEntranceTick(0); locate(undefined); setSelectedSubagentId(null); setRevision(null); setPromptText(""); setAttachments([]);
+    }
+    sessionRef.current = boot.activeSessionId;
     setState(boot);
     const map: Record<string, SubagentPreviewState> = {};
     for (const a of boot.subagents || []) map[a.record.id] = a;
@@ -457,9 +468,6 @@ export function App() {
     setPendingQuestions(boot.pendingQuestions || []);
     setPendingPlan(boot.pendingPlan ?? null);
     setExpertRuns(boot.expertRuns || []);
-    if (prevExpertEnabledRef.current === null) {
-      prevExpertEnabledRef.current = Boolean(boot.expertMode?.enabled);
-    }
     document.documentElement.dataset.theme = boot.theme || "light";
     document.documentElement.dataset.reducedMotion = boot.expertMode?.reducedMotion ? "true" : "false";
   }, []);
@@ -491,6 +499,10 @@ export function App() {
       if (!mounted) return;
       switch (ev.type) {
         case "session_state":
+          if (ev.state.activeSessionId && ev.state.activeSessionId !== sessionRef.current) {
+            sessionRef.current = ev.state.activeSessionId;
+            setExpertEntranceTick(0); locate(undefined); setSelectedSubagentId(null); setRevision(null); setPromptText(""); setAttachments([]);
+          }
           setState((prev) => (prev ? { ...prev, ...ev.state } : prev));
           if (ev.state.theme) {
             document.documentElement.dataset.theme = ev.state.theme;
@@ -506,30 +518,22 @@ export function App() {
           }
           if (ev.state.expertMode !== undefined) {
             document.documentElement.dataset.reducedMotion = ev.state.expertMode.reducedMotion ? "true" : "false";
-            const wasEnabled = prevExpertEnabledRef.current;
-            const nowEnabled = Boolean(ev.state.expertMode.enabled);
-            prevExpertEnabledRef.current = nowEnabled;
-            if (wasEnabled === false && nowEnabled) {
-              setExpertEntranceTick((t) => t + 1);
-            }
           }
           if (ev.state.expertRuns !== undefined) {
             setExpertRuns(ev.state.expertRuns);
           }
           break;
-        case "expert_mode_changed": {
-          document.documentElement.dataset.reducedMotion = ev.config.reducedMotion ? "true" : "false";
-          const wasEnabled = prevExpertEnabledRef.current;
-          const nowEnabled = Boolean(ev.config.enabled);
-          prevExpertEnabledRef.current = nowEnabled;
-          if (wasEnabled === false && nowEnabled) {
-            setExpertEntranceTick((t) => t + 1);
-          }
-          setState((prev) => (prev ? { ...prev, expertMode: ev.config } : prev));
+        case "expert_mode_changed":
+          setState(prev => prev?.activeSessionId === ev.sessionId ? {...prev, expertEnabled:ev.enabled} : prev);
           break;
-        }
+        case "expert_resume_choices":
+          if (ev.sessionId === sessionRef.current) {
+            if (ev.runIds.length===1) focusRecovery({id:ev.runIds[0],at:Date.now()});
+            else setResumeChoices(ev.runIds);
+          }
+          break;
         case "expert_run_updated":
-          if (ev.run.status === "pending_approval") stickToBottomRef.current = true;
+          if (ev.run.sessionId !== sessionRef.current) break;
           setExpertRuns((prev) => {
             const idx = prev.findIndex((r) => r.runId === ev.run.runId);
             if (idx >= 0) {
@@ -542,7 +546,7 @@ export function App() {
           setRefreshTick((t) => t + 1);
           break;
         case "expert_runs_replace":
-          setExpertRuns(ev.runs);
+          if (ev.sessionId === sessionRef.current) setExpertRuns(ev.runs);
           break;
         case "sessions_status":
           setState((prev) => (prev ? { ...prev, sessions: ev.sessions } : prev));
@@ -738,7 +742,6 @@ export function App() {
           setPendingApprovals((prev) => prev.filter((r) => r.requestId !== ev.requestId));
           break;
         case "question_requested":
-          stickToBottomRef.current = true;
           setPendingQuestions((prev) =>
             prev.some((q) => q.requestId === ev.request.requestId) ? prev : [...prev, ev.request],
           );
@@ -747,7 +750,6 @@ export function App() {
           setPendingQuestions((prev) => prev.filter((q) => q.requestId !== ev.requestId));
           break;
         case "plan_updated":
-          if (ev.plan) stickToBottomRef.current = true;
           setPendingPlan(ev.plan);
           if (ev.planReturnMode) {
             setState((prev) => (prev ? { ...prev, planReturnMode: ev.planReturnMode! } : prev));
@@ -823,7 +825,8 @@ export function App() {
     [subagentList],
   );
 
-  const openSubagentPreview = useCallback((agentId: string) => {
+  const openSubagentPreview = useCallback((agentId: string,target?:import("@shared/ipc").ExpertLocator) => {
+    locate(target);
     setSelectedSubagentId(agentId);
     setWorkbenchTab("subagents");
     setRightOpen(true);
@@ -940,6 +943,7 @@ export function App() {
     setDeleting(true);
     try {
       const boot = await window.euler.deleteSession(deleteTarget.filePath);
+      forgetPanels(deleteTarget.id);
       setDeleteTarget(null);
       hydrateBootstrap(boot);
       showToast("info", "会话已删除。");
@@ -955,7 +959,7 @@ export function App() {
     if (!text && attachments.length === 0) return;
 
     const isPlanWithTask = /^\/plan\s+\S/i.test(text);
-    if (text.startsWith("/") && !text.startsWith("/skill:") && !isPlanWithTask && attachments.length === 0) {
+    if (!revision && text.startsWith("/") && !text.startsWith("/skill:") && !isPlanWithTask && attachments.length === 0) {
       setPromptText("");
       const res = await window.euler.runSlashCommand(text);
       if (!res.ok && res.error) {
@@ -990,7 +994,7 @@ export function App() {
 
     setPromptText("");
     setAttachments([]);
-    stickToBottomRef.current = true;
+    reading.jump();
 
     if (optimisticId && activeSid) {
       const optimisticMessage: ChatMessage = {
@@ -1023,10 +1027,11 @@ export function App() {
 
     try {
       const res = await window.euler.sendPrompt({
-        text,
+        revisionRunId: revision?.runId, sessionId: activeSid ?? undefined, text,
         attachments: toSendAttachments,
         streamingBehavior,
       });
+      if (res.ok) setRevision(null);
       if (!res.ok) {
         rollbackOptimistic(true);
         if (res.error) showToast("error", res.error);
@@ -1085,22 +1090,14 @@ export function App() {
   const handleToggleExpertMode = useCallback(
     async (enabled: boolean) => {
       try {
-        const wasEnabled = prevExpertEnabledRef.current;
-        prevExpertEnabledRef.current = enabled;
-        if (!wasEnabled && enabled) {
-          setExpertEntranceTick((t) => t + 1);
+        const id = sessionRef.current;
+        if (!id) return;
+        await window.euler.setSessionExpertMode(id,enabled);
+        if (id === sessionRef.current) {
+          setState(prev => prev?.activeSessionId === id ? {...prev, expertEnabled:enabled} : prev);
+          setExpertEntranceTick(enabled ? Date.now() : 0);
+          if (!enabled) setRevision(null);
         }
-        setState((prev) =>
-          prev
-            ? {
-                ...prev,
-                expertMode: { ...prev.expertMode, enabled },
-              }
-            : prev,
-        );
-        const next = await window.euler.setExpertModeEnabled(enabled);
-        document.documentElement.dataset.reducedMotion = next.reducedMotion ? "true" : "false";
-        setState((prev) => (prev ? { ...prev, expertMode: next } : prev));
       } catch (err) {
         showToast("error", err instanceof Error ? err.message : "切换专家模式失败。");
       }
@@ -1138,15 +1135,6 @@ export function App() {
       } else if (res.run) {
         setExpertRuns((prev) => prev.map((r) => (r.runId === res.run!.runId ? res.run! : r)));
       }
-    },
-    [showToast],
-  );
-
-  const handleRetryExpertTask = useCallback(
-    async (runId: string, taskId: string, escalateToExpert = false) => {
-      const res = await window.euler.retryExpertTask(runId, taskId, escalateToExpert);
-      if (!res.ok) showToast("error", res.error || "重试节点失败。");
-      else showToast("info", escalateToExpert ? "已升配专家模型重试该节点。" : "已开始重试该节点。");
     },
     [showToast],
   );
@@ -1275,30 +1263,36 @@ export function App() {
   const projectName = activeWsObj?.name || state.activeWorkspace;
   const activeSessionObj = state.sessions.find((s) => s.filePath === state.activeSessionFile);
   const sessionTitle = activeSessionObj?.name || activeSessionObj?.firstMessage || "新会话";
-  const expertModeConfig: ExpertModeConfig = state.expertMode ?? {
-    enabled: false,
-    lightRoute: null,
-    expertRoute: null,
-    maxRejections: 2,
-    autoEscalateSuffix: true,
-    maxConcurrentPaths: 3,
-    gitWorktreeIsolation: true,
-    autoCleanupWorktrees: true,
-    verificationMode: "command_and_review",
-    reducedMotion: false,
-  };
-  const expertModeEnabled = Boolean(expertModeConfig.enabled);
+  const expertModeEnabled = state.expertEnabled;
+  const byTurn = new Map<string, React.ReactNode[]>();
+  const history: React.ReactNode[] = [];
+  const users = state.messages.filter(m => m.role === "user");
+  for (const run of expertRuns) {
+    const owner = users.find(m => m.id === run.messageId || m.entryId === run.messageId && Boolean(run.messageId)) ??
+      [...users].reverse().find(m => m.timestamp <= run.createdAt);
+    const card = <ExpertDagCard key={run.runId} run={run} theme={state.theme} isBusy={state.isStreaming}
+      editing={revision?.runId===run.runId} hasDelivery={state.messages.some(m=>m.id==="delivery-"+run.runId)}
+      onExecute={handleExecuteExpertRun} onCancel={handleCancelExpertRun} onDismiss={handleDismissExpertRun}
+      onTogglePathTier={handleToggleExpertPathTier} models={state.models} focusPause={focusPause?.id===run.runId ? focusPause.at : undefined} onOpenSubagent={openSubagentPreview}
+      onPreviewFile={filePath=>void handleOpenFileLink(filePath)} onRequestRevision={()=>{
+        if (!expertModeEnabled) {showToast("info","请先开启专家模式"); return;}
+        setRevision(revision?.runId===run.runId?null:run); composerInputRef.current?.focus();
+      }}/>;
+    if (owner) byTurn.set(owner.id,[...(byTurn.get(owner.id) ?? []),card]);
+    else history.push(card);
+  }
 
   return (
+    <ReadingSession.Provider value={state.activeSessionId}>
     <MediaActionsContext.Provider value={mediaActions}>
     <div className="flex h-full w-full overflow-hidden bg-[var(--bg-canvas)] text-[var(--text-primary)]">
       {/* LEFT SIDEBAR (Expanded OR 56px Enterprise Mini Icon Rail) */}
       <div
         style={{
-          width: sidebarCollapsed ? 56 : leftWidth,
+          width: sidebarCollapsed ? 56 : `min(${leftWidth}px, ${rightOpen ? "26vw" : "38vw"})`,
           transition: "width 180ms var(--ease-out)",
         }}
-        className="shrink-0 h-full overflow-hidden"
+        className={`shrink-0 h-full overflow-hidden ${activeView === "settings" ? "max-[920px]:hidden" : ""}`}
       >
         <Sidebar
           workspaces={state.workspaces}
@@ -1310,8 +1304,6 @@ export function App() {
           theme={state.theme}
           collapsed={sidebarCollapsed}
           onToggleCollapse={() => setSidebarCollapsed((v) => !v)}
-          expertModeEnabled={expertModeEnabled}
-          onToggleExpertMode={handleToggleExpertMode}
           onAddWorkspace={async () => {
                 const res = await window.euler.addWorkspace();
                 if (res) {
@@ -1421,7 +1413,7 @@ export function App() {
       {!sidebarCollapsed && (
         <div
           onMouseDown={(e) => startResize("left", e.clientX)}
-          className="w-1 shrink-0 cursor-col-resize hover:bg-[var(--accent)] opacity-0 hover:opacity-40"
+          className={`w-1 shrink-0 cursor-col-resize hover:bg-[var(--accent)] opacity-0 hover:opacity-40 ${activeView === "settings" ? "max-[920px]:hidden" : ""}`}
           style={{ transition: "opacity 150ms var(--ease-out)" }}
         />
       )}
@@ -1450,11 +1442,6 @@ export function App() {
             }}
             onExpertModeChange={(nextCfg) => {
               document.documentElement.dataset.reducedMotion = nextCfg.reducedMotion ? "true" : "false";
-              const wasEnabled = prevExpertEnabledRef.current;
-              prevExpertEnabledRef.current = nextCfg.enabled;
-              if (wasEnabled === false && nextCfg.enabled) {
-                setExpertEntranceTick((t) => t + 1);
-              }
               setState((prev) => (prev ? { ...prev, expertMode: nextCfg } : prev));
             }}
             onRefreshBootstrap={async () => {
@@ -1476,7 +1463,7 @@ export function App() {
       ) : (
         <div className="flex min-w-0 flex-1 h-full overflow-hidden">
           {/* CENTER CONVERSATION PANE */}
-          <main className="flex min-w-[420px] flex-1 flex-col h-full overflow-hidden bg-[var(--bg-canvas)]">
+          <main className="flex min-w-0 flex-1 flex-col h-full overflow-hidden bg-[var(--bg-canvas)]">
             {/* Compact Top Bar (Frameless Drag Region) */}
             <header
               className={`pi-drag-region flex h-[44px] shrink-0 items-center justify-between gap-3 border-b border-[var(--border-subtle)] pl-4 ${
@@ -1496,20 +1483,6 @@ export function App() {
                 <span className="text-[14px] font-medium text-[var(--text-primary)] truncate">
                   {sessionTitle}
                 </span>
-                {expertModeEnabled && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setSettingsTab("expert");
-                      setActiveView("settings");
-                    }}
-                    title="点击配置专家模式路由与参数"
-                    className="pi-no-drag hidden sm:inline-flex shrink-0 items-center gap-1 rounded-full border border-[var(--accent)]/25 bg-[var(--accent-soft)] px-2 py-[1px] text-[11px] font-medium text-[var(--accent)] hover:bg-[var(--accent)]/15"
-                  >
-                    <Sparkles className="h-3 w-3" />
-                    Expert
-                  </button>
-                )}
                 {activeWsObj?.gitBranch && (
                   <span className="hidden sm:inline-flex items-center gap-1 font-mono-code text-[12px] text-[var(--text-muted)] shrink-0">
                     <GitBranch className="h-3 w-3" />
@@ -1567,6 +1540,13 @@ export function App() {
 
             {/* Chat Message Stream + Left Quick-Jump Navigation Rail */}
             <div className="relative flex flex-1 min-h-0 overflow-hidden">
+              {resumeChoices.some(id=>expertRuns.some(r=>r.runId===id)) && <div className="expert-progress resume-choices" role="dialog" aria-label="选择待恢复任务">
+                <p>选择待恢复任务</p>
+                {expertRuns.filter(r=>resumeChoices.includes(r.runId)).map(r=><button key={r.runId} onClick={()=>{focusRecovery({id:r.runId,at:Date.now()});setResumeChoices([])}}>{r.title}</button>)}
+                <button onClick={()=>setResumeChoices([])}>取消</button>
+              </div>}
+              <ExpertModeTransition onFinish={finishEntrance} triggerKey={expertEntranceTick} reducedMotion={state.expertMode.reducedMotion}/>
+              {reading.away && <button className="reading-jump" onClick={reading.jump}>↓ {pendingApprovals.length || pendingQuestions.length || pendingPlan || expertRuns.some(r=>r.status === "pending_approval") ? "有待处理事项 · " : ""}回到最新</button>}
               {state.messages.length > 0 && turnNavState.turns.length >= 2 && (
                 <TurnNavigatorRail
                   turns={turnNavState.turns}
@@ -1583,62 +1563,6 @@ export function App() {
                 pendingQuestions.length === 0 &&
                 !pendingPlan &&
                 expertRuns.length === 0 ? (
-                  expertModeEnabled ? (
-                    <div
-                      data-testid="expert-empty-hero"
-                      className="relative flex flex-1 flex-col items-center justify-center px-6 text-center select-none overflow-hidden"
-                    >
-                      {/* Restrained ambient silk-aurora halo matching Welcome palette */}
-                      <div
-                        aria-hidden="true"
-                        className="pointer-events-none absolute left-1/2 top-1/2 h-[340px] w-[540px] -translate-x-1/2 -translate-y-1/2 rounded-full"
-                        style={{
-                          background:
-                            state.theme === "dark"
-                              ? "radial-gradient(ellipse at center, rgba(56,189,248,0.14) 0%, rgba(99,102,241,0.12) 45%, rgba(15,17,22,0) 74%)"
-                              : "radial-gradient(ellipse at center, rgba(96,165,250,0.16) 0%, rgba(129,140,248,0.12) 45%, rgba(255,255,255,0) 74%)",
-                          filter: "blur(42px)",
-                        }}
-                      />
-
-                      <div className="relative mb-4 rounded-[16px] p-[2px]" style={{
-                        background:
-                          state.theme === "dark"
-                            ? "linear-gradient(135deg, rgba(56,189,248,0.55), rgba(129,140,248,0.55), rgba(167,139,250,0.45))"
-                            : "linear-gradient(135deg, rgba(56,189,248,0.6), rgba(99,102,241,0.5), rgba(167,139,250,0.45))",
-                        boxShadow:
-                          state.theme === "dark"
-                            ? "0 10px 28px -6px rgba(56,189,248,0.28)"
-                            : "0 10px 26px -6px rgba(59,130,246,0.22)",
-                      }}>
-                        <EulerLogo size={44} className="block rounded-[14px]" />
-                      </div>
-
-                      <div className="relative mb-2.5 inline-flex items-center gap-1.5 rounded-full border border-[var(--accent)]/25 bg-[var(--accent-soft)] px-3 py-0.5 text-[11.5px] font-medium text-[var(--accent)]">
-                        <Sparkles className="h-3 w-3" />
-                        <span>Expert Mode · {projectName}</span>
-                      </div>
-
-                      <h1 className="relative m-0 text-[28px] font-semibold tracking-tight text-[var(--text-primary)]">
-                        化繁为简，一次交付
-                      </h1>
-
-                      <p className="relative mt-2 mb-0 flex flex-wrap items-center justify-center gap-1.5 text-[12.5px] text-[var(--text-muted)]">
-                        <span>调研规划</span>
-                        <span className="text-[var(--text-faint)]">→</span>
-                        <span>路径并行</span>
-                        <span className="text-[var(--text-faint)]">→</span>
-                        <span>独立验收</span>
-                        <span className="text-[var(--text-faint)]">→</span>
-                        <span>汇总交付</span>
-                      </p>
-
-                      <EulerIdentityFormula
-                        piVersion={state.piVersion}
-                        className="relative mt-4 opacity-75 hover:opacity-100 transition-opacity duration-150"
-                      />
-                    </div>
-                  ) : (
                     <div className="flex flex-1 flex-col items-center justify-center px-6 text-center select-none">
                       <EulerLogo size={42} className="mb-4 shadow-[0_8px_22px_rgba(15,23,42,0.12)]" />
                       <h1 className="m-0 text-[26px] font-semibold tracking-tight text-[var(--text-primary)]">
@@ -1646,7 +1570,6 @@ export function App() {
                       </h1>
                       <EulerIdentityFormula piVersion={state.piVersion} className="mt-3 opacity-75 hover:opacity-100 transition-opacity duration-150" />
                     </div>
-                  )
                 ) : (
                   <VirtualizedChatStream
                     ref={chatStreamRef}
@@ -1664,6 +1587,7 @@ export function App() {
                     onTurnNavChange={handleTurnNavChange}
                     scrollContainerRef={chatScrollRef}
                     stickToBottomRef={stickToBottomRef}
+                    turnExtras={byTurn}
                     footerSlot={
                       <>
                         {/* Immediate sending / waiting-for-first-token feedback */}
@@ -1730,26 +1654,7 @@ export function App() {
                           />
                         )}
 
-                        {/* Expert Mode Interactive DAG Orchestration Cards */}
-                        {expertRuns.map((run) => (
-                          <ExpertDagCard
-                            key={run.runId}
-                            run={run}
-                            theme={state.theme}
-                            isBusy={state.isStreaming}
-                            onExecute={handleExecuteExpertRun}
-                            onCancel={handleCancelExpertRun}
-                            onDismiss={handleDismissExpertRun}
-                            onTogglePathTier={handleToggleExpertPathTier}
-                            onRetryTask={handleRetryExpertTask}
-                            onOpenSubagent={openSubagentPreview}
-                            onPreviewFile={(filePath) => void handleOpenFileLink(filePath)}
-                            onRequestRevision={() => {
-                              composerInputRef.current?.focus();
-                              showToast("info", "请在下方输入框中补充需要调整的方案细节，我将重新生成计划。");
-                            }}
-                          />
-                        ))}
+                        {history.length > 0 && <details open={history.some((_,i)=>expertRuns[i]?.status === "pending_approval")}><summary>历史任务</summary>{history}</details>}
                       </>
                     }
                   />
@@ -1758,7 +1663,10 @@ export function App() {
             </div>
 
             {/* Bottom Composer */}
-            <Composer
+            {revision && <div className="flex items-center justify-between mx-auto w-full max-w-[820px] px-4 text-[13px]">
+              <span className="truncate">正在修改 · {revision.title}</span><button onClick={()=>setRevision(null)}>取消</button>
+            </div>}
+            <Composer key={state.activeSessionId} onToggleExpertMode={handleToggleExpertMode}
               inputRef={composerInputRef}
               value={promptText}
               onChange={setPromptText}
@@ -1851,7 +1759,7 @@ export function App() {
                 className="w-1 shrink-0 cursor-col-resize hover:bg-[var(--accent)] opacity-0 hover:opacity-40"
                 style={{ transition: "opacity 150ms var(--ease-out)" }}
               />
-              <div style={{ width: rightWidth }} className="shrink-0 min-w-0 h-full overflow-hidden flex">
+              <div style={{ width: `min(${rightWidth}px, max(320px, 100vw - ${sidebarCollapsed ? 56 : leftWidth}px - 426px))` }} className="shrink-0 min-w-0 h-full overflow-hidden flex">
                 <RightWorkbench
                   activeTab={workbenchTab}
                   onTabChange={setWorkbenchTab}
@@ -1860,7 +1768,8 @@ export function App() {
                   refreshTick={refreshTick}
                   subagents={subagentList}
                   selectedSubagentId={selectedSubagentId}
-                  onSelectSubagent={setSelectedSubagentId}
+                  locator={locator?.sessionId===state.activeSessionId?locator:undefined} runs={expertRuns}
+                  onSelectSubagent={openSubagentPreview}
                   onStopSubagent={handleStopSubagent}
                   onSendToSubagent={handleSendToSubagent}
                   defaultContextWindow={state.contextWindow.effectiveLimit}
@@ -2048,12 +1957,6 @@ export function App() {
       {/* Fullscreen Image Lightbox Modal */}
       <ImageLightboxModal image={lightboxImage} onClose={() => setLightboxImage(null)} />
 
-      {/* Expert Mode Entrance Aurora Sweep Transition */}
-      <ExpertModeTransition
-        triggerKey={expertEntranceTick}
-        theme={state.theme}
-        reducedMotion={expertModeConfig.reducedMotion}
-      />
 
       {/* Subtle Corner Toast */}
       {toast && (
@@ -2084,5 +1987,6 @@ export function App() {
       )}
     </div>
     </MediaActionsContext.Provider>
+    </ReadingSession.Provider>
   );
 }

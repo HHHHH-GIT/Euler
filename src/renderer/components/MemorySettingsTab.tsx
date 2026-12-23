@@ -13,7 +13,6 @@ import {
   Save,
   ShieldAlert,
   SlidersHorizontal,
-  Sparkles,
   Trash2,
   X,
 } from "lucide-react";
@@ -162,9 +161,6 @@ function FriendlySummaryReader({ markdown }: { markdown: string }) {
   if (blocks.length === 0) {
     return (
       <div className="flex flex-col items-center justify-center py-14 px-6 text-center">
-        <div className="flex h-10 w-10 items-center justify-center rounded-full bg-[var(--bg-subtle)] text-[var(--text-muted)]">
-          <Sparkles className="h-5 w-5" />
-        </div>
         <div className="mt-3 text-[13.5px] font-medium text-[var(--text-secondary)]">
           暂无记忆总览
         </div>

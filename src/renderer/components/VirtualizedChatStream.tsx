@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { Paperclip, Undo2 } from "lucide-react";
+import { Paperclip, Pin, PinOff, Undo2 } from "lucide-react";
 import type {
   ChatMessage,
   SkillItem,
@@ -43,6 +43,7 @@ export interface VirtualizedChatStreamProps {
   onTurnNavChange: (turns: TurnNavItem[], activeGroupIndex: number) => void;
   /** Rendered below the last turn (streaming indicator, approvals, questions, plan card) */
   footerSlot?: React.ReactNode;
+  turnExtras?: Map<string, React.ReactNode[]>;
   scrollContainerRef: React.RefObject<HTMLDivElement | null>;
   stickToBottomRef: React.MutableRefObject<boolean>;
 }
@@ -184,6 +185,7 @@ interface TurnRowProps {
   onRequestRevert: (target: { entryId: string; preview: string }) => void;
   onOpenImageLightbox: (image: LightboxImage) => void;
   onRevealSessionFile: (filePath: string) => void;
+  extra?: React.ReactNode;
   onMeasure: (id: string, groupIndex: number, height: number) => void;
 }
 
@@ -199,7 +201,7 @@ const TurnRow = React.memo(function TurnRow({
   onRequestRevert,
   onOpenImageLightbox,
   onRevealSessionFile,
-  onMeasure,
+  onMeasure, extra,
 }: TurnRowProps) {
   const rowRef = useRef<HTMLDivElement>(null);
 
@@ -270,8 +272,8 @@ const TurnRow = React.memo(function TurnRow({
                   <div className="flex flex-wrap items-center gap-1.5 mb-2">
                     {msg.attachments.map((att) =>
                       att.isImage && att.dataUrl ? (
+                        <div key={att.id} className="group/pin relative inline-flex">
                         <button
-                          key={att.id}
                           type="button"
                           onClick={() =>
                             onOpenImageLightbox({
@@ -290,6 +292,21 @@ const TurnRow = React.memo(function TurnRow({
                             className="block h-16 max-w-[140px] object-cover cursor-zoom-in"
                           />
                         </button>
+                        {att.reference && (
+                          <button type="button"
+                            title={att.reference.pinned ? "取消固定参考图" : "固定参考图，后续请求会继续携带原图"}
+                            aria-label={att.reference.pinned ? "取消固定参考图" : "固定参考图"}
+                            aria-pressed={att.reference.pinned}
+                            className={`absolute right-1 top-1 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-1
+                              ${att.reference.pinned ? "text-[var(--accent)]" : "text-[var(--text-secondary)] opacity-0 group-hover/pin:opacity-100 focus-visible:opacity-100"}`}
+                            onClick={() => {
+                              const {sessionId,ref,pinned} = att.reference!;
+                              void window.euler.setImagePin(sessionId,ref,!pinned).catch(err=>window.alert(String(err.message ?? err)));
+                            }}>
+                            {att.reference.pinned ? <PinOff size={14}/> : <Pin size={14}/>}
+                          </button>
+                        )}
+                        </div>
                       ) : (
                         <span
                           key={att.id}
@@ -327,6 +344,7 @@ const TurnRow = React.memo(function TurnRow({
           </div>
         );
       })}
+      {extra}
     </div>
   );
 });
@@ -348,7 +366,7 @@ export const VirtualizedChatStream = React.forwardRef<
     onOpenImageLightbox,
     onRevealSessionFile,
     onTurnNavChange,
-    footerSlot,
+    footerSlot, turnExtras,
     scrollContainerRef,
     stickToBottomRef,
   },
@@ -499,7 +517,7 @@ export const VirtualizedChatStream = React.forwardRef<
         delta !== 0 &&
         !stickToBottomRef.current &&
         pinnedJumpIdxRef.current === null &&
-        layoutRef.current.offsets[groupIndex] < scrollEl.scrollTop
+        layoutRef.current.offsets[groupIndex] + prevEst <= scrollEl.scrollTop
       ) {
         scrollEl.scrollTop = Math.max(0, scrollEl.scrollTop + delta);
       }
@@ -522,8 +540,6 @@ export const VirtualizedChatStream = React.forwardRef<
     let rafId: number | null = null;
     const syncScroll = () => {
       rafId = null;
-      const nearBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 64;
-      stickToBottomRef.current = nearBottom;
       setScrollState((prev) =>
         Math.abs(prev.scrollTop - el.scrollTop) < 2 &&
         Math.abs(prev.viewportHeight - el.clientHeight) < 2
@@ -553,7 +569,6 @@ export const VirtualizedChatStream = React.forwardRef<
   // On session switch: pin to bottom immediately and settle after initial tail measurement
   useLayoutEffect(() => {
     pinnedJumpIdxRef.current = null;
-    stickToBottomRef.current = true;
     setHighlightedGroupId(null);
     if (highlightTimerRef.current !== null) {
       window.clearTimeout(highlightTimerRef.current);
@@ -561,7 +576,7 @@ export const VirtualizedChatStream = React.forwardRef<
     }
     const el = scrollContainerRef.current;
     if (!el) return;
-    el.scrollTop = el.scrollHeight;
+    if (stickToBottomRef.current) el.scrollTop = el.scrollHeight;
     setScrollState({ scrollTop: el.scrollTop, viewportHeight: el.clientHeight });
 
     const raf1 = requestAnimationFrame(() => {
@@ -641,7 +656,7 @@ export const VirtualizedChatStream = React.forwardRef<
     if (!el) return;
     pinnedJumpIdxRef.current = null;
     stickToBottomRef.current = true;
-    el.scrollTop = el.scrollHeight;
+    if (stickToBottomRef.current) el.scrollTop = el.scrollHeight;
     setScrollState({ scrollTop: el.scrollTop, viewportHeight: el.clientHeight });
   }, [scrollContainerRef, stickToBottomRef]);
 
@@ -689,7 +704,7 @@ export const VirtualizedChatStream = React.forwardRef<
             onRequestRevert={onRequestRevert}
             onOpenImageLightbox={onOpenImageLightbox}
             onRevealSessionFile={onRevealSessionFile}
-            onMeasure={handleMeasure}
+            extra={turnExtras?.get(group.id)} onMeasure={handleMeasure}
           />
         );
       })}

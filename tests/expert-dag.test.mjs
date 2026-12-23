@@ -210,11 +210,11 @@ test("SettingsStore persists and clamps expertMode configuration cleanly", () =>
     mkdirSync(wsDir, { recursive: true });
 
     const store1 = new SettingsStore(agentDir, userDataDir, cacheDir, wsDir);
-    assert.equal(store1.expertMode.enabled, false);
+    assert.equal(store1.expertMode.defaultEnabled, false);
     assert.equal(store1.expertMode.maxRejections, 2);
     assert.equal(store1.expertMode.maxConcurrentPaths, 3);
 
-    store1.setExpertModeEnabled(true);
+    store1.updateExpertModeConfig({defaultEnabled:true});
     const updated = store1.updateExpertModeConfig({
       lightRoute: { provider: "openai", modelId: "gpt-4.1-mini", thinkingLevel: "low" },
       expertRoute: { provider: "anthropic", modelId: "claude-opus-4", thinkingLevel: "high" },
@@ -228,14 +228,14 @@ test("SettingsStore persists and clamps expertMode configuration cleanly", () =>
 
     // Reload fresh store from disk
     const store2 = new SettingsStore(agentDir, userDataDir, cacheDir, wsDir);
-    assert.equal(store2.expertMode.enabled, true);
+    assert.equal(store2.expertMode.defaultEnabled, true);
     assert.equal(store2.expertMode.lightRoute?.modelId, "gpt-4.1-mini");
     assert.equal(store2.expertMode.expertRoute?.modelId, "claude-opus-4");
     assert.equal(store2.expertMode.maxRejections, 5);
     assert.equal(store2.expertMode.maxConcurrentPaths, 1);
     assert.equal(store2.expertMode.verificationMode, "command_only");
     assert.equal(store2.expertMode.reducedMotion, true);
-    assert.equal(store2.snapshot(wsDir).expertMode.enabled, true);
+    assert.equal(store2.snapshot(wsDir).expertMode.defaultEnabled, true);
   } finally {
     tmp.cleanup();
   }
@@ -265,6 +265,7 @@ test("ExpertOrchestrator enforces per-path context reuse, HPD bounded suffix esc
       getWorkspaceCwd: () => wsDir,
       getWorktreesBaseDir: () => worktreesDir,
       getConfig: () => config,
+      readReview: (record) => record.lastSummary, // Untruncated mock output only.
       getActiveSessionModel: () => ({ provider: "mock", id: "session-default" }),
       spawnWorker: async (opts) => {
         spawnedCalls.push(opts);
@@ -358,6 +359,7 @@ test("ExpertOrchestrator runs real Git Worktree Fork-Join parallel DAG and appli
     let finishedRun = null;
     const seenCwds = new Map();
     let maxInFlight = 0;
+    const agents=new Map();
     let inFlight = 0;
 
     const config = makeExpertConfig({
@@ -371,8 +373,9 @@ test("ExpertOrchestrator runs real Git Worktree Fork-Join parallel DAG and appli
       getWorkspaceCwd: () => repoDir,
       getWorktreesBaseDir: () => worktreesDir,
       getConfig: () => config,
+      readReview: (record) => record.lastSummary, // Untruncated mock output only.
       getActiveSessionModel: () => ({ provider: "mock", id: "session-default" }),
-      spawnWorker: async (opts) => {
+      spawnWorker: async function runWorker(opts) {
         inFlight += 1;
         maxInFlight = Math.max(maxInFlight, inFlight);
         try {
@@ -398,12 +401,14 @@ test("ExpertOrchestrator runs real Git Worktree Fork-Join parallel DAG and appli
             assert.equal(existsSync(join(opts.cwd, "right.txt")), true);
             writeFileSync(join(opts.cwd, "merged.txt"), "left+right verified\n", "utf8");
           }
-          return makeFakeSubagentRecord({ name: opts.name, cwd: opts.cwd });
+          const rec=makeFakeSubagentRecord({name:opts.name,cwd:opts.cwd,...(opts.agentId?{id:opts.agentId}:{})});
+          agents.set(rec.id,opts);
+          return rec;
         } finally {
           inFlight -= 1;
         }
       },
-      continueWorker: async (opts) => makeFakeSubagentRecord({ id: opts.agentId }),
+      continueWorker: async opts=>orchestrator.hooks.spawnWorker({...agents.get(opts.agentId),agentId:opts.agentId,task:opts.message}),
       stopWorker: async () => {},
       runCommand: async () => ({ ok: true, exitCode: 0, output: "ok" }),
       onRunUpdated: () => {},
@@ -423,13 +428,13 @@ test("ExpertOrchestrator runs real Git Worktree Fork-Join parallel DAG and appli
           { id: "prep", name: "准备", tier: "light" },
           { id: "left", name: "左路", tier: "light" },
           { id: "right", name: "右路", tier: "light" },
-          { id: "join", name: "合流", tier: "expert" },
+          { id: "join", name: "合流", tier: "light" },
         ],
         tasks: [
-          { id: "t1", title: "准备基础", description: "更新 base.txt", pathId: "prep", deps: [], ownedPaths: ["base.txt"] },
-          { id: "t2", title: "生成左路产物", description: "创建 left.txt", pathId: "left", deps: ["t1"], ownedPaths: ["left.txt"] },
-          { id: "t3", title: "生成右路产物", description: "创建 right.txt", pathId: "right", deps: ["t1"], ownedPaths: ["right.txt"] },
-          { id: "t4", title: "合流验收", description: "创建 merged.txt", pathId: "join", deps: ["t2", "t3"], ownedPaths: ["merged.txt"] },
+          { id: "t1", title: "准备基础", description: "更新 base.txt", pathId: "prep", deps: [], ownedPaths: ["base.txt"], acceptanceCommand: "node -e 0" },
+          { id: "t2", title: "生成左路产物", description: "创建 left.txt", pathId: "left", deps: ["t1"], ownedPaths: ["left.txt"], acceptanceCommand: "node -e 0" },
+          { id: "t3", title: "生成右路产物", description: "创建 right.txt", pathId: "right", deps: ["t1"], ownedPaths: ["right.txt"], acceptanceCommand: "node -e 0" },
+          { id: "t4", title: "合流验收", description: "创建 merged.txt", pathId: "join", deps: ["t2", "t3"], ownedPaths: ["merged.txt"], acceptanceCommand: "node -e 0" },
         ],
       },
     });
@@ -446,6 +451,8 @@ test("ExpertOrchestrator runs real Git Worktree Fork-Join parallel DAG and appli
     assert.ok(finishedRun, "Git worktree run should finish");
     assert.equal(finishedRun.status, "completed", `unexpected error: ${finishedRun.lastError}`);
 
+    assert.equal(agents.size,2);
+    assert.equal(seenCwds.get("t1"),seenCwds.get("t4"));
     // Parallel paths actually executed concurrently in separate worktrees!
     assert.ok(maxInFlight >= 2, `expected parallel concurrency >= 2, got ${maxInFlight}`);
     assert.notEqual(seenCwds.get("t2"), seenCwds.get("t3"));
@@ -512,6 +519,7 @@ test("ExpertOrchestrator runs non-Git and 0-commit Git repos in shared_parallel 
       getWorkspaceCwd: () => emptyGitDir,
       getWorktreesBaseDir: () => worktreesDir,
       getConfig: () => makeExpertConfig({ gitWorktreeIsolation: true }),
+      readReview: (record) => record.lastSummary, // Untruncated mock output only.
       getActiveSessionModel: () => ({ provider: "mock", id: "session-default" }),
       spawnWorker: async (opts) => makeFakeSubagentRecord({ name: opts.name, cwd: opts.cwd }),
       continueWorker: async (opts) => makeFakeSubagentRecord({ id: opts.agentId }),
@@ -531,7 +539,7 @@ test("ExpertOrchestrator runs non-Git and 0-commit Git repos in shared_parallel 
         ],
         tasks: [
           { id: "t-be", title: "后端", description: "后端", pathId: "p-be", deps: [], ownedPaths: ["server/"] },
-          { id: "t-fe", title: "前端", description: "前端", pathId: "p-fe", deps: [], ownedPaths: ["web/"] },
+          { id: "t-fe", title: "前端", description: "前端", pathId: "p-fe", deps: [], ownedPaths: ["web/"], acceptanceCommand: "node -e 0" },
         ],
       },
     });
@@ -558,6 +566,7 @@ test("ExpertOrchestrator runs non-Git and 0-commit Git repos in shared_parallel 
           gitWorktreeIsolation: true,
           verificationMode: "command_only",
         }),
+      readReview: (record) => record.lastSummary, // Untruncated mock output only.
       getActiveSessionModel: () => ({ provider: "mock", id: "session-default" }),
       spawnWorker: async (opts) => {
         if (opts.task.includes("共享工作区路径分区并行约束")) sawScopeGuard = true;
@@ -608,8 +617,8 @@ test("ExpertOrchestrator runs non-Git and 0-commit Git repos in shared_parallel 
         ],
         tasks: [
           { id: "t1", title: "后端 API", description: "实现 server", pathId: "p-be", deps: [], ownedPaths: ["server/"], acceptanceCommand: "check-api" },
-          { id: "t2", title: "前端组件", description: "实现 web", pathId: "p-fe1", deps: [], ownedPaths: ["web/"] },
-          { id: "t3", title: "前端入口", description: "修改 web/app.tsx", pathId: "p-fe2", deps: [], ownedPaths: ["web/app.tsx"] },
+          { id: "t2", title: "前端组件", description: "实现 web", pathId: "p-fe1", deps: [], ownedPaths: ["web/"], acceptanceCommand: "node -e 0" },
+          { id: "t3", title: "前端入口", description: "修改 web/app.tsx", pathId: "p-fe2", deps: [], ownedPaths: ["web/app.tsx"], acceptanceCommand: "node -e 0" },
         ],
       },
     });

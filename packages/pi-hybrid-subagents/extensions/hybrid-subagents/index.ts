@@ -206,7 +206,7 @@ export default function (pi: ExtensionAPI) {
 		async execute(_id, params) {
 			const tokenBudget = typeof params.tokenBudget === "number" && params.tokenBudget > 0 ? params.tokenBudget : undefined;
 			const maxTurns = typeof params.maxTurns === "number" && params.maxTurns >= 1 ? params.maxTurns : undefined;
-			return toolResult(agentResult(await manager.send({ ...params, tokenBudget, maxTurns, sender: "parent" })));
+			return toolResult(agentResult(await manager.send({ agent: params.agent, message: params.message, delivery: params.delivery, async: params.async, tokenBudget, maxTurns, sender: "parent" })));
 		},
 	});
 

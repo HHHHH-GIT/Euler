@@ -4,6 +4,20 @@
 
 Euler is a standalone **Electron** desktop workbench powered by local **Pi Coding Agent (`v1.9.0`)**, built for portable zero-C:-pollution installation.
 
+### Expert mode and shared interaction rules
+
+V5 keeps the business task count independent of integration, final repair, final review and application. Show the title, state, accepted count and elapsed time in one header. Use a flat list by default and a shared path letter and colour in both views. The graph uses measured labels, viewport-aware fitting, directional keyboard navigation, a single selected task and floating controls. Preserve the user’s view per session and run. Keep plan limits, timestamps, dispatch metrics and fingerprints in the secondary details view. Preserve actionable pauses even when the task list is folded.
+
+Use the session, run, path, task, role, attempt, agent and execution identifiers together for exact navigation. The right rail shows the selected execution, with an accessible disclosure for its process. A review displays its persisted program verdict, required checks and unresolved issues. A high score alone never warrants a pass. Raw evidence is opt-in plain text, retrieved by identifier through the main process. Unavailable evidence and unlocatable historical rounds have explicit states.
+
+V3 keeps one card per approved run. A pause exposes the reason, responsible party, available evidence and one primary recovery action. Only a confirmed implementation defect exposes code repair. Model changes and command records belong in details. Reply fields and selection dialogs are session-scoped. Keep a waiting card readable while independent paths continue, and focus it only on an explicit user action. Old plans stay read-only.
+
+- Keep the composer’s `＋` menu and the session-level `专家模式` switch together. Use the same empty state, title and composer for all conversations. Keep plans near their initiating messages. Show a task list first and offer the dependency graph on demand.
+- Never use `Sparkles`, magic wands, decorative stars or similar motifs to signal AI capabilities. Omit promotional slogans and ornamental AI, Expert or Pro badges. Preserve official model names, meaningful model tier settings, actionable icons and real status feedback. Run `npm test` to check the renderer for prohibited symbols.
+- Use the 13/14/15px body hierarchy. Keep setting rows at least 64px high with 16px horizontal padding. Align controls to a common right edge and wrap only when necessary. Numeric values and units share a single border and focus ring. Keep the inner input borderless, including on focus.
+- No breathing glows, infinite light sweeps or rainbow outlines. The one-time Euler curve may use layered color on the brand mark itself. Draw and fade it in the chat area over 1.06 seconds only on explicit activation. Suppress it for reduced motion, restored history, startup and session changes. Never capture input or add text to the transition.
+- Respect independent reading positions in the conversation and agent preview. Upward scrolling pauses following, and new activity must preserve manual folding choices.
+
 ### Visual Craft Standards (Codex Desktop / Antigravity / Linear Calm Precision)
 - **Default Light Gallery Surface + Full Dark Mode Toggle**:
   - Light (default): `#FFFFFF` primary canvas, `#F7F7F8` left sidebar & right workbench chrome, `#F2F3F5` subtle hover/control fills, `#E6E7EB` crisp 1px borders, `#111827` primary ink, `#4B5563` secondary ink, `#6B7280` muted metadata, `#2563EB` single restrained accent (interactive focus, send button, active state).

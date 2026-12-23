@@ -1,3 +1,4 @@
+import { branchImages } from "../../packages/pi-hybrid-subagents/extensions/hybrid-subagents/image-context";
 import type { InlineExtension, SessionEntry } from "./pi-loader";
 
 interface IndexedEntry {
@@ -16,10 +17,11 @@ function asObject(value: unknown): Record<string, unknown> | undefined {
     : undefined;
 }
 
-function extractContentText(content: unknown, includeThinking = false): string {
+function extractContentText(content: unknown, includeThinking = false, entryId?: string, canonical?: (ref: string) => string | undefined): string {
   if (typeof content === "string") return content;
   if (!Array.isArray(content)) return "";
   const parts: string[] = [];
+  let imageIndex=0;
   for (const raw of content) {
     const item = asObject(raw);
     if (!item) continue;
@@ -37,7 +39,8 @@ function extractContentText(content: unknown, includeThinking = false): string {
       }
       parts.push(`[ToolCall ${item.name}] ${argsPreview}`);
     } else if (item.type === "image") {
-      parts.push("[Image attachment]");
+      const ref = entryId && entryId + ":" + ++imageIndex;
+      parts.push(ref ? "[Image: read_session_image ref=" + (canonical?.(ref) ?? ref) + "]" : "[Image attachment]");
     }
   }
   return parts.join("\n");
@@ -70,6 +73,7 @@ function indexBranchEntries(branch: readonly SessionEntry[]): {
     }
   }
 
+  const {canonical} = branchImages(branch);
   const indexed: IndexedEntry[] = [];
   let turnIndex = 0;
   let archivedTurns = 0;
@@ -88,7 +92,7 @@ function indexBranchEntries(branch: readonly SessionEntry[]): {
           archived,
           role: "user",
           timestamp: entry.timestamp,
-          text: extractContentText(msg.content, false),
+          text: extractContentText(msg.content, false, entry.id, canonical),
         });
       } else if (msg.role === "assistant") {
         indexed.push({
@@ -107,7 +111,7 @@ function indexBranchEntries(branch: readonly SessionEntry[]): {
           role: "toolResult",
           timestamp: entry.timestamp,
           toolName: msg.toolName,
-          text: extractContentText(msg.content, false),
+          text: extractContentText(msg.content, false, entry.id, canonical),
         });
       } else if (msg.role === "bashExecution") {
         indexed.push({
@@ -164,8 +168,7 @@ export function createHistoryTraceExtension(): InlineExtension {
         const hasCompaction = messages.some((m) => m.role === "compactionSummary");
         if (!hasCompaction) return;
 
-        const branch = ctx.sessionManager.getBranch();
-        const { totalTurns, archivedTurns, compactionCount } = indexBranchEntries(branch);
+        // Keep the summary prefix stable as new turns arrive. Live counts come from the history tools.
         const sessionFile = ctx.sessionManager.getSessionFile();
 
         let changed = false;
@@ -176,7 +179,7 @@ export function createHistoryTraceExtension(): InlineExtension {
           const noteLines = [
             "",
             TRACE_MARKER,
-            `Full lossless session history is preserved on disk (archived_turns: ${archivedTurns}, total_turns: ${totalTurns}, compactions: ${compactionCount}).`,
+            "The full history, including original attachments, is available through the session history tools.",
             ...(sessionFile ? [`Transcript path: ${sessionFile}`] : []),
             "If this summary omits exact error messages, code snippets, file paths, tool outputs, or earlier user requirements, call `search_session_history` (keyword/regex) or `read_session_history` (turn range / entryId) to trace back original history accurately instead of guessing or dumping the raw JSONL.",
             "</history_traceability>",

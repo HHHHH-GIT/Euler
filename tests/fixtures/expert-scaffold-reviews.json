@@ -1,0 +1,176 @@
+{
+  "items": [
+    {
+      "description": "共享模块逐项明确认证、概览、设备、团队、工单和两类 CSV 的方法、路径、入参、字段、错误码、分页及排序。",
+      "evidence": "check:contract 对照端点和常量清单；审查 shared/contract.md 的请求与响应约定。",
+      "evidenceSource": "both",
+      "id": "scaffold-http",
+      "required": true,
+      "stage": "node"
+    },
+    {
+      "description": "固定 manager、technician、reviewer 权限矩阵，六种工单状态与七种动作的迁移、设备状态、版本和创建重试语义。",
+      "evidence": "检查脚本逐项断言枚举与动作映射，审查规则和参数要求。",
+      "evidenceSource": "both",
+      "id": "scaffold-domain",
+      "required": true,
+      "stage": "node"
+    },
+    {
+      "description": "固定两家公司六个账号、分页种子保证、启动就绪行、环境参数及各阶段 npm 命令。",
+      "evidence": "检查账号及筛选锚点、package.json 命令映射和 lockfile；审查验证进程如何获得地址。",
+      "evidenceSource": "both",
+      "id": "scaffold-handoff",
+      "required": true,
+      "stage": "node"
+    }
+  ],
+  "reviews": [
+    {
+      "confidence": 96,
+      "summary": "只读复核了根配置、已安装的两项直接依赖、共享模块、契约文档和骨架检查脚本。提供的命令记录显示三组检查曾通过。本次未运行测试，未写入文件。发现三处本地契约或检查缺口。下游实现与联调由对应阶段验收，历史问题清单为空。",
+      "checks": [
+        {
+          "id": "scaffold-http",
+          "status": "failed",
+          "evidence": "15 个方法与路径组合、错误码、默认分页、排序和两类 CSV 约定均已列出。检查脚本只核对文档端点行的方法和路径，无法发现请求字段或成功响应约定与模块脱节。"
+        },
+        {
+          "id": "scaffold-domain",
+          "status": "failed",
+          "evidence": "共享模块逐项声明六种工单状态、七种动作及其角色和必填字段，文档也规定了版本和创建重试语义。动作接口允许可选 assigneeId，但未固定非分派动作收到该字段时的处理方式，留下权限边界歧义。"
+        },
+        {
+          "id": "scaffold-handoff",
+          "status": "failed",
+          "evidence": "13 个命令、两项精确锁定的开发依赖、Vite 的 web 和 dist 路径、六个虚构账号、分页锚点及随机回环端口就绪行已核实。文档承诺设备和工单种子 ID 与初始顺序固定，但所引用的模块常量无法确定这些值。"
+        }
+      ],
+      "issues": [
+        {
+          "id": "I-1",
+          "checkId": "scaffold-domain",
+          "severity": "major",
+          "location": "shared/contract.md:21",
+          "description": "非 assign 动作携带 assigneeId 时，契约没有规定拒绝、忽略或允许变更。后端与验证脚本可能据此采用不同规则，且通用字段更新可能让技师或审核员在执行动作时改变分派人。",
+          "evidence": "动作端点的正文将 assigneeId 列为通用可选字段。shared/contract.md:53 将重新分派描述为经理权限，动作表的 assign 行要求 assigneeId。shared/contract.mjs:22 的动作映射只表达必填字段，未定义其他动作如何处理 assigneeId。"
+        },
+        {
+          "id": "I-2",
+          "checkId": "scaffold-http",
+          "severity": "minor",
+          "location": "scripts/check-contract.mjs:40",
+          "description": "本地自检无法发现文档端点表中的请求字段或成功响应已发生漂移。修改这些约定而保留方法和路径时，端点文档断言仍会通过。",
+          "evidence": "第 40 行只匹配方法与路径的表格前缀。第 43 行起的请求字段断言和第 74 行起的响应字段断言分别比较模块常量与脚本内字面值，没有核对对应的 Markdown 单元格或字段表。"
+        },
+        {
+          "id": "I-3",
+          "checkId": "scaffold-handoff",
+          "severity": "minor",
+          "location": "shared/contract.md:75",
+          "description": "设备和工单种子 ID 及初始顺序缺少可复核的定义。后端与自动化独立依照文档实现时，可以选出不同的 ID 和排序结果，同时满足数量与筛选保证。",
+          "evidence": "第 75 行声称种子 ID、时间与初始顺序固定，并指向 DEMO_SEED.timestamp。shared/contract.mjs 的 DEMO_SEED 只提供数量、设备编号前缀、起始编号和单个时间戳，没有设备或工单 ID 的生成规则，也没有确定工单初始顺序的规则。"
+        }
+      ],
+      "resolved": []
+    },
+    {
+      "confidence": 98,
+      "summary": "只读复审了本轮改动和三项历史问题。新增的 HTTP 操作断言、工单规则、种子分页约定和就绪行解析覆盖了部分契约，但三项历史问题仍可在当前文件中复核，均属于骨架阶段。提供的命令记录显示骨架自检退出码为 0。本次复审未运行测试命令或写入文件。",
+      "checks": [
+        {
+          "id": "scaffold-http",
+          "status": "failed",
+          "evidence": "脚本逐项断言 15 个 OPERATIONS 条目的权限、输入、成功状态、响应、错误、分页和排序。文档端点表仍只按方法与路径匹配，请求或成功响应列发生漂移时不会触发断言。"
+        },
+        {
+          "id": "scaffold-domain",
+          "status": "failed",
+          "evidence": "新增规则固定了工单初始值、版本更新和创建重试语义。动作表和模块仍未规定非 assign 动作携带 assigneeId 时的处理方式。"
+        },
+        {
+          "id": "scaffold-handoff",
+          "status": "failed",
+          "evidence": "DEMO_FILTERS 固定了筛选状态、匹配数量、分页行数和跨租户搜索结果。新增断言覆盖启动选项以及有效和无效就绪行。设备与工单的种子 ID 及初始顺序仍缺少可复现定义。"
+        }
+      ],
+      "issues": [
+        {
+          "id": "scaffold/1",
+          "checkId": "scaffold-domain",
+          "severity": "major",
+          "location": "shared/contract.md:22",
+          "description": "非 assign 动作携带 assigneeId 时，契约仍未规定如何处理。后端与验证脚本可能采用不同规则，通用字段更新也可能让技师或审核员改变分派人。",
+          "evidence": "动作端点将 assigneeId 列为通用可选字段，shared/contract.mjs:192 仍将其列入 optionalBody。动作映射只在 assign 中将其标记为必填，新增的 WORK_ORDER_RULES.assignment 也未定义其他动作收到该字段时的行为。"
+        },
+        {
+          "id": "scaffold/2",
+          "checkId": "scaffold-http",
+          "severity": "minor",
+          "location": "scripts/check-contract.mjs:41",
+          "description": "保留方法与路径并修改文档中的请求字段或成功响应时，骨架自检仍会通过，无法发现文档与共享模块之间的契约漂移。",
+          "evidence": "第 41 行仍只匹配 Markdown 端点行的方法和路径前缀。第 122 行起新增的操作断言将 OPERATIONS 与脚本中组装的预期对象比较，没有读取端点表的输入和成功列，也没有核对响应字段表。"
+        },
+        {
+          "id": "scaffold/3",
+          "checkId": "scaffold-handoff",
+          "severity": "minor",
+          "location": "shared/contract.md:81",
+          "description": "设备与工单种子 ID 及初始顺序仍缺少可复现定义。后端和验证方独立实现时，可以使用不同 ID 和页内顺序，同时满足已断言的筛选数量。",
+          "evidence": "文档仍以 DEMO_SEED.timestamp 作为固定 ID、时间和初始顺序的依据。shared/contract.mjs:218 的 DEMO_SEED 没有设备或工单 ID 生成规则，也没有工单逐条时间规则。新增 DEMO_FILTERS 只描述筛选与计数，无法确定按 createdAt 和 id 排序后的种子记录顺序。"
+        }
+      ],
+      "resolved": []
+    },
+    {
+      "confidence": 98,
+      "summary": "只读复审了本轮改动和三项历史问题。固定种子记录已解决 scaffold/3。非分派动作的 assigneeId 规则和 HTTP 文档一致性检查仍有缺口。新增的查询字段描述也未表达文档允许的空筛选值。提供的命令记录显示骨架自检退出码为 0。本次复审未执行测试命令、未写入文件，验收范围限于当前骨架。",
+      "checks": [
+        {
+          "id": "scaffold-http",
+          "status": "failed",
+          "evidence": "新增请求和响应字段目录，自检核对操作与字段目录之间的引用。Markdown 端点表仍只检查方法与路径。查询字段目录也未表达空筛选值应视为未筛选的规则。"
+        },
+        {
+          "id": "scaffold-domain",
+          "status": "failed",
+          "evidence": "新增动作判定函数，自检覆盖三角色、六状态和七动作的组合。自检向所有动作传入带 assigneeId 的同一份字段，且未验证非 assign 动作如何处理该字段。"
+        },
+        {
+          "id": "scaffold-handoff",
+          "status": "passed",
+          "evidence": "shared/demo-records.mjs 提供按租户生成的固定设备和工单记录，使用两位序号生成 ID，统一时间戳使工单按契约的 ID 次序确定排序。自检使用这些记录核对筛选分页、外租户搜索和设备关联归属。"
+        }
+      ],
+      "issues": [
+        {
+          "id": "scaffold/1",
+          "checkId": "scaffold-domain",
+          "severity": "major",
+          "location": "shared/work-order-policy.mjs:13",
+          "description": "技师或审核员执行合法动作并携带 assigneeId 时，契约仍未规定是否拒绝该字段或保证原分派人不变。下游如通用合并请求字段，可能越过经理的分派权限。",
+          "evidence": "shared/contract.md:22 和 shared/contract.mjs:192 仍将 assigneeId 列为动作接口的通用可选字段。策略只检查当前动作的必填字段。scripts/check-contract.mjs:198 给所有动作传入相同的 assigneeId，未覆盖非 assign 动作携带不同分派人时的结果。"
+        },
+        {
+          "id": "scaffold/2",
+          "checkId": "scaffold-http",
+          "severity": "minor",
+          "location": "scripts/check-contract.mjs:44",
+          "description": "保留方法和路径并修改 Markdown 中的请求或成功响应时，自检仍无法发现文档与模块发生漂移。",
+          "evidence": "第 44 行只匹配端点行的方法与路径前缀。第 135 至 156 行新增的检查核对模块字段目录及其引用，没有读取 Markdown 的输入列、成功列或响应字段表。"
+        },
+        {
+          "id": "scaffold/4",
+          "checkId": "scaffold-http",
+          "severity": "minor",
+          "location": "shared/http-fields.mjs:26",
+          "description": "新增查询字段目录未表达空筛选值应视为未筛选的规则。后端若直接按目录验证查询，空搜索、状态或关联 ID 可能被拒绝，和文档规定的列表及导出行为不一致。",
+          "evidence": "shared/contract.md:47 允许空筛选条件。字段目录对 q 使用去空白后最短长度为 1 的描述，对状态使用枚举，对关联 ID 使用最短长度为 1 的描述，均未声明空值应在验证前按缺省处理。"
+        }
+      ],
+      "resolved": [
+        "scaffold/3"
+      ]
+    }
+  ]
+}

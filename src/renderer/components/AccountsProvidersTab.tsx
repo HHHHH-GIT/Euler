@@ -1,3 +1,4 @@
+import { CodexSubscriptionPanel } from "./CodexSubscriptionPanel";
 import { useEffect, useMemo, useState } from "react";
 import {
   ArrowLeft,
@@ -75,7 +76,7 @@ const POPULAR_API_KEY_IDS = [
 
 const OAUTH_META: Record<string, { title: string; subtitle: string }> = {
   anthropic: { title: "Anthropic", subtitle: "Claude Pro / Max 订阅账号" },
-  openai: { title: "OpenAI", subtitle: "OpenAI 官方账号授权" },
+  openai: { title: "OpenAI", subtitle: "使用 ChatGPT 登录 · 官方订阅" },
   "openai-codex": { title: "OpenAI Codex", subtitle: "ChatGPT Plus / Pro 订阅" },
   "google-ai-ultra": { title: "Google", subtitle: "Google AI Ultra 订阅计划" },
   "github-copilot": { title: "GitHub Copilot", subtitle: "GitHub Copilot 订阅账号" },
@@ -532,7 +533,12 @@ export function AccountsProvidersTab({
           ) : (
             <>
               <div className="space-y-2.5">
-                {oauthProviders.core.map(renderOAuthCard)}
+                {oauthProviders.core.map((item) => (
+                  <div key={item.id}>
+                    {renderOAuthCard(item)}
+                    {(item.id === "openai-codex" || item.id === "openai") && item.configured && item.authType === "oauth" && <CodexSubscriptionPanel provider={item.id} />}
+                  </div>
+                ))}
               </div>
 
               {oauthProviders.more.length > 0 && (

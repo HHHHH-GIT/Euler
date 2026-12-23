@@ -1,4 +1,11 @@
-import { randomUUID } from "node:crypto";
+type ProgressGuard = {
+  policy?: number;
+  scope?:string[];
+  observe?:(name:string,args:unknown,result:string)=>void;
+  guidance?:()=>string|null;
+};
+import { guardRequestSize, imageContextExtension, installImageReadCache, SESSION_IMAGE_TOOL } from "./image-context.ts";
+import { createHash, randomUUID } from "node:crypto";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -83,6 +90,7 @@ type SessionModel = ExtensionContext["model"];
 type Delivery = "followUp" | "steer";
 
 interface ChildRun {
+	checkRunBudget?: () => string | undefined;
 	controller: AbortController;
 	ready: Promise<void>;
 	started: () => void;
@@ -105,6 +113,7 @@ interface ChildRun {
 }
 
 interface ManagedChild {
+	waitingForReply?: boolean;
 	record: AgentRecord;
 	role: RoleProfile;
 	session?: AgentSession;
@@ -136,6 +145,7 @@ export interface SpawnRequest {
 	thinking?: ThinkingLevel;
 	cwd?: string;
 	maxTurns?: number;
+	checkRunBudget?: () => string | undefined;
 	tokenBudget?: number;
 	silentMailbox?: boolean;
 }
@@ -393,6 +403,7 @@ export class HybridSubagentManager {
 			thinking: entry.thinking ?? role.thinking,
 			maxTurns: typeof entry.maxTurns === "number" && Number.isSafeInteger(entry.maxTurns) && entry.maxTurns >= 0 ? entry.maxTurns : role.maxTurns,
 			autoRenewals: entry.autoRenewals ?? 0,
+			silentMailbox: record.managedByHpd,
 		};
 		this.syncRunBudget(child);
 		return child;
@@ -434,7 +445,16 @@ export class HybridSubagentManager {
 
 	private emitStream(event: SubagentStreamEvent): void {
 		const child = this.children.get(event.agentId);
-		if (child) this.recordTimelineEvent(child, event);
+		if (child) {
+      event.executionId ??= child.record.executionId;
+      const index=child.timeline.length;
+      this.recordTimelineEvent(child, event);
+      for (let i=index;i<child.timeline.length;i++) child.timeline[i].executionId=event.executionId;
+      if (event.type==="tool_end") {
+        const tool=child.timeline.findLast(b=>b.kind==="tool" && b.callId===event.callId);
+        (child.run?.checkRunBudget as ProgressGuard|undefined)?.observe?.(event.toolName,tool?.kind==="tool"?tool.args:null,event.result);
+      }
+    }
 		if (this.closing) return;
 		try {
 			this.pi.events.emit(SUBAGENT_STREAM_EVENT, event);
@@ -447,6 +467,7 @@ export class HybridSubagentManager {
 		const r = child.record;
 		this.emitStream({
 			type: "status",
+			executionId: r.executionId,
 			agentId: r.id,
 			timestamp: Date.now(),
 			status: r.status,
@@ -489,10 +510,12 @@ export class HybridSubagentManager {
 				}
 				case "send": {
 					const record = await this.send({
+						expectedExecutionId: req.expectedExecutionId,
 						agent: req.agentId,
 						message: req.message,
 						delivery: req.delivery,
 						sender: req.sender ?? "user",
+						checkRunBudget: req.checkRunBudget,
 						tokenBudget: req.tokenBudget,
 						maxTurns: req.maxTurns,
 						attachments: req.attachments,
@@ -540,7 +563,7 @@ export class HybridSubagentManager {
 					if (req.update) {
 						this.updateBudgetLimits(req.update);
 					}
-					req.reply({ ok: true, budget: this.budget.snapshot() });
+					req.reply({ ok: true, budget: this.budget.snapshot(), expertProtocol: 5 });
 					return;
 				}
 			}
@@ -746,7 +769,7 @@ export class HybridSubagentManager {
 		signal.throwIfAborted();
 		resolveStoragePath(path.join(agentDir, "settings.json"), agentDir);
 		const globalSettings = SettingsManager.create(cwd, agentDir, { projectTrusted: false }).getGlobalSettings();
-		const settingsManager = SettingsManager.inMemory({ ...globalSettings, packages: [], shellCommandPrefix: undefined }, { projectTrusted: false });
+		const settingsManager = SettingsManager.inMemory({ ...globalSettings, ...(child.silentMailbox ? {retry:{enabled:false}} : {}), packages: [], shellCommandPrefix: undefined }, { projectTrusted: false });
 		const resourceLoader = new DefaultResourceLoader({
 			cwd,
 			agentDir,
@@ -756,7 +779,24 @@ export class HybridSubagentManager {
 			noPromptTemplates: true,
 			noThemes: true,
 			noContextFiles: true,
-			extensionFactories: [createChildGuardExtension({
+			extensionFactories: [imageContextExtension(), {
+				name: "euler-codex-speed", hidden: true,
+				factory: (pi: ExtensionAPI) => {
+					pi.on("before_provider_request", (event, ctx) => {
+						const { model } = ctx;
+						const base = model?.baseUrl?.replace(/\/+$/, "");
+						const official = (model?.provider === "openai-codex" && model.api === "openai-codex-responses" &&
+							base === "https://chatgpt.com/backend-api") ||
+							(model?.provider === "openai" && model.api === "openai-responses" && base === "https://api.openai.com/v1");
+						if (!model || !official || !runtime.isUsingSubscription(model.provider)) return;
+						const body = event.payload as {model?: string; service_tier?: string};
+						if (body?.model !== model.id || body.service_tier != null) return;
+						let fast = false;
+						this.pi.events.emit("euler:codex-fast", { provider: model.provider, modelId: model.id, enable: () => { fast = true; } });
+						if (fast) return { ...body, service_tier: "priority" };
+					});
+				},
+			}, createChildGuardExtension({
 				agentId: child.record.id,
 				workspaceRoot: cwd,
 				sandbox: child.record.sandbox,
@@ -788,15 +828,21 @@ export class HybridSubagentManager {
 				},
 				getRunBudgetNudge: () => {
 					const r = child.run;
-					if (!r || r.runBudgetLimit <= 0) return null;
+					const guard=r?.checkRunBudget as ProgressGuard|undefined;
+          if (guard?.policy===5) return guard.guidance?.()??null;
+          if (!r || r.runBudgetLimit <= 0) return null;
 					return buildTransientBudgetNudge(r.runWeightedUsed, r.runBudgetLimit, r.softHandoffTriggered);
 				},
 				isSoftHandoffActive: () => Boolean(child.run?.softHandoffTriggered),
+				isWaitingForReply: () => Boolean(child.waitingForReply),
+        writeScope:()=> (child.run?.checkRunBudget as ProgressGuard|undefined)?.scope,
 				onSupervisorNote: (note) => {
+					if (child.silentMailbox && child.record.sandbox === "workspace-write" && note.kind !== "progress") child.waitingForReply = true;
+					Object.assign(note,{executionId:child.record.executionId,eventId:randomUUID()});
 					child.record.supervisorNotes.push(note);
 					child.record.updatedAt = Date.now();
-					this.emitStream({ type: "supervisor_note", agentId: child.record.id, timestamp: Date.now(), note });
-					if (child.run?.background && note.kind !== "progress") {
+					this.emitStream({ type: "supervisor_note", executionId: child.record.executionId, agentId: child.record.id, timestamp: Date.now(), note });
+					if (!child.silentMailbox && child.run?.background && note.kind !== "progress") {
 						this.publish(`Subagent ${child.record.name} (${child.record.id}) ${note.kind}: ${note.message}\nReply with send_agent.`);
 					}
 				},
@@ -833,7 +879,7 @@ export class HybridSubagentManager {
 		}
 		const memoryRoot = process.env.PI_MEMORY_DIR || path.join(agentDir, "memories");
 		const memoryReadTools = isChildMemoryReadEnabled(memoryRoot) ? [...CHILD_MEMORY_READ_TOOLS] : [];
-		const tools = [...child.resolvedTools, CONTACT_SUPERVISOR_TOOL, ...memoryReadTools];
+		const tools = [...child.resolvedTools, CONTACT_SUPERVISOR_TOOL, SESSION_IMAGE_TOOL, ...memoryReadTools];
 		const { session } = await createAgentSession({
 			cwd, agentDir, modelRuntime: runtime, model, thinkingLevel: child.thinking,
 			tools, resourceLoader, sessionManager, settingsManager,
@@ -843,8 +889,11 @@ export class HybridSubagentManager {
 			signal.throwIfAborted();
 		}
 		this.enforceResidentCap();
+		installImageReadCache(session);
+		guardRequestSize(session.agent);
 		child.session = session;
 		child.record.residency = "hot";
+		if (session.model) child.record.contextLimit=session.model.contextWindow;
 		if (session.model) child.record.modelLabel = `${session.model.provider}/${session.model.id}`;
 		session.setActiveToolsByName(tools);
 
@@ -856,6 +905,12 @@ export class HybridSubagentManager {
 			child.run?.controller.signal.throwIfAborted();
 			const run = child.run;
 			if (run) {
+				const reason = run.checkRunBudget?.();
+				if (reason) {
+					run.budgetPaused = true;
+					run.budgetPauseReason = reason;
+					throw new BudgetPauseError(reason);
+				}
 				if (run.handoffTurnCompleted) {
 					run.budgetPaused = true;
 					run.budgetPauseReason ??= `本轮软上限交接已完成（已用 ${formatCompactTokens(run.runWeightedUsed)} / ${formatCompactTokens(run.runBudgetLimit)} 加权 Token）。`;
@@ -875,7 +930,7 @@ export class HybridSubagentManager {
 					this.syncRunBudget(child, run);
 					throw new BudgetPauseError(globalBudget.reason || "全会话子代理总加权预算已达上限。");
 				}
-				if (!run.softHandoffTriggered && run.runBudgetLimit > 0 && run.runWeightedUsed >= run.runBudgetLimit * 0.85) {
+				if ((run.checkRunBudget as ProgressGuard|undefined)?.policy!==5 && !run.softHandoffTriggered && run.runBudgetLimit > 0 && run.runWeightedUsed >= run.runBudgetLimit * 0.85) {
 					run.softHandoffTriggered = true;
 					session.setActiveToolsByName([CONTACT_SUPERVISOR_TOOL]);
 					this.syncRunBudget(child, run);
@@ -1084,6 +1139,19 @@ export class HybridSubagentManager {
 				child.touchedFiles,
 				Boolean(record.worktreePath),
 			);
+			if (child.silentMailbox && record.sandbox === "read-only" && record.status === "completed") {
+				const dir = path.join(this.config.artifactsDir, "review-results");
+				fs.mkdirSync(dir, {recursive:true});
+				const file = path.join(dir, `${record.executionId}.json`);
+				try {
+					fs.writeFileSync(file + ".tmp", effectiveOutput, {encoding:"utf8", flush:true});
+					fs.renameSync(file + ".tmp", file);
+				} finally {
+					fs.rmSync(file + ".tmp", {force:true});
+				}
+				record.resultRef = file;
+        record.resultDigest = createHash("sha256").update(effectiveOutput).digest("hex");
+			}
 			writeAgentArtifact({ record, fullText: effectiveOutput, toolTrace: child.toolTrace, artifactsDir: this.config.artifactsDir });
 			record.artifactAvailable = true;
 		} catch (error) {
@@ -1131,6 +1199,7 @@ export class HybridSubagentManager {
 		background: boolean,
 		tokenBudgetOverride?: number,
 		maxTurnsOverride?: number,
+		checkRunBudget?: () => string | undefined,
 	): ChildRun {
 		const { promise: ready, resolve: started } = Promise.withResolvers<void>();
 		const controller = new AbortController();
@@ -1152,6 +1221,10 @@ export class HybridSubagentManager {
 		record.updatedAt = Date.now();
 		record.lastError = record.completedAt = record.watchdog = undefined;
 		record.lastSummary = "";
+		child.waitingForReply = false;
+		record.executionId = randomUUID();
+		record.resultRef = undefined;
+    record.resultDigest = undefined;
 		record.artifactAvailable = false;
 
 		const done = Promise.resolve().then(async () => {
@@ -1169,7 +1242,7 @@ export class HybridSubagentManager {
 					const agentDir = path.dirname(resolveStoragePath(this.config.sessionsDir));
 					const memoryRoot = process.env.PI_MEMORY_DIR || path.join(agentDir, "memories");
 					const memoryReadTools = isChildMemoryReadEnabled(memoryRoot) ? [...CHILD_MEMORY_READ_TOOLS] : [];
-					session.setActiveToolsByName([...child.resolvedTools, CONTACT_SUPERVISOR_TOOL, ...memoryReadTools]);
+					session.setActiveToolsByName([...child.resolvedTools, CONTACT_SUPERVISOR_TOOL, SESSION_IMAGE_TOOL, ...memoryReadTools]);
 					record.status = "running";
 					this.emitStatus(child);
 					this.refreshFleetWidget();
@@ -1205,7 +1278,7 @@ export class HybridSubagentManager {
 					this.refreshFleetWidget();
 					const isFirstExternalTurn = !record.externalSessionId;
 					const turnTag = `t${record.turns}`;
-					const budgetTail = runBudgetLimit > 0
+					const budgetTail = (run.checkRunBudget as ProgressGuard|undefined)?.policy!==5 && runBudgetLimit > 0
 						? `\n\n[Run Budget: ~${formatCompactTokens(runBudgetLimit)} weighted tokens for this run (cacheRead 0.1x, output 4x). If approaching the limit, stop opening new exploration branches and output a concise structured handoff summary of completed work, modified files, and remaining items.]`
 						: "";
 					const externalPrompt =
@@ -1315,6 +1388,7 @@ export class HybridSubagentManager {
 			}
 		});
 		const run: ChildRun = {
+			checkRunBudget,
 			controller,
 			ready,
 			started,
@@ -1333,6 +1407,7 @@ export class HybridSubagentManager {
 		};
 		child.run = run;
 		this.syncRunBudget(child, run);
+		this.emitStatus(child);
 		this.refreshFleetWidget();
 		return run;
 	}
@@ -1420,7 +1495,7 @@ export class HybridSubagentManager {
 			cwd, originCwd, worktreePath: worktree?.worktreePath, worktreeBranch: worktree?.branch, sessionFile,
 			artifactPath, artifactAvailable: false, modelLabel, task: req.task, turns: 0, usage: emptyUsage(),
 			createdAt: Date.now(), updatedAt: Date.now(), lastSummary: "", fileArtifacts: [],
-			originSessionTag: this.parentSessionTag, supervisorNotes: [],
+			originSessionTag: this.parentSessionTag, supervisorNotes: [], managedByHpd: req.silentMailbox,
 		};
 		const child: ManagedChild = {
 			record, role, modelSpec, parentModel, maxTurns, stopping: false,
@@ -1433,6 +1508,7 @@ export class HybridSubagentManager {
 		this.children.set(id, child);
 		this.budget.recordSpawnStart();
 		this.syncRunBudget(child);
+		const run = this.startRun(child, req.task, req.async !== false, req.tokenBudget, undefined, req.checkRunBudget);
 		this.emitStream({ type: "agent_spawned", agentId: id, timestamp: Date.now(), record: this.snapshot(child) });
 		this.emitStream({
 			type: "user_message",
@@ -1440,20 +1516,21 @@ export class HybridSubagentManager {
 			timestamp: Date.now(),
 			itemId: `user-initial-${randomUUID().slice(0, 8)}`,
 			text: req.task,
-			sender: "parent",
+			sender: req.silentMailbox ? "scheduler" : "parent",
 			delivery: "initial",
 		});
 		this.persistChild(child);
-		const run = this.startRun(child, req.task, req.async !== false, req.tokenBudget);
 		if (req.async === false) await run.done;
 		return this.snapshot(child);
 	}
 
 	async send(options: {
+		expectedExecutionId?: string;
 		agent: string;
 		message: string;
 		delivery?: Delivery;
-		sender?: "parent" | "user";
+		sender?: "parent" | "user" | "scheduler";
+		checkRunBudget?: () => string | undefined;
 		tokenBudget?: number;
 		maxTurns?: number;
 		attachments?: SubagentAttachmentMeta[];
@@ -1467,6 +1544,7 @@ export class HybridSubagentManager {
 		try {
 			child = this.findChild(options.agent);
 		} catch {
+			if (options.expectedExecutionId) throw new Error("HPD agent not found");
 			// Seamless cold-resume: allow waking historical subagents from previous sessions directly by ID or name!
 			const historical = findHistoricalSubagent(this.config.artifactsDir, options.agent, this.parentSessionTag);
 			if (!historical) throw new Error(`Unknown agent "${options.agent}".`);
@@ -1475,6 +1553,12 @@ export class HybridSubagentManager {
 		}
 
 		if (child.stopping) throw new Error(`Agent "${child.record.name}" is stopping.`);
+		if (options.expectedExecutionId && child.run) throw new Error("HPD execution busy");
+		if (options.expectedExecutionId && (options.expectedExecutionId !== child.record.executionId || child.record.originSessionTag !== this.parentSessionTag)) throw new Error("HPD execution mismatch");
+		if (options.expectedExecutionId) child.silentMailbox = child.record.managedByHpd = true;
+		if (child.silentMailbox && !options.expectedExecutionId) {
+			throw new Error("HPD execution expired or busy");
+		}
 		const sender = options.sender ?? "parent";
 		const fileLines = (options.attachments ?? [])
 			.filter((att) => Boolean(att.path))
@@ -1531,6 +1615,7 @@ export class HybridSubagentManager {
 		}
 
 		this.budget.recordRunStart();
+		const run = this.startRun(child, outboundMessage, options.async !== false, options.tokenBudget, options.maxTurns, options.checkRunBudget);
 		child.record.restoredFromHistory = false;
 		child.toolTrace.push(`[${sender}:resume] ${options.message.slice(0, 120)}`);
 		this.emitStream({
@@ -1544,7 +1629,6 @@ export class HybridSubagentManager {
 			attachments: options.attachments,
 		});
 		this.persistChild(child);
-		const run = this.startRun(child, outboundMessage, options.async !== false, options.tokenBudget, options.maxTurns);
 		if (options.async === false) await run.done;
 		return this.snapshot(child);
 	}

@@ -13,7 +13,7 @@ import {
   readDirectory, readFilePreview, renamePath, resolveFileLink, revealInExplorer,
 } from "./workspace-fs";
 
-const runtimePaths = resolveRuntimePaths();
+const runtimePaths = resolveRuntimePaths({ devAppDir: app.getAppPath() });
 applyRuntimePathsToProcess(runtimePaths);
 const userData = runtimePaths.userDataDir;
 const cache = runtimePaths.cacheDir;
@@ -303,11 +303,14 @@ function registerIpc(pi: PiHost): void {
     resolveQuestion: (id, submission) => pi.resolveQuestion(id, submission),
     executePlan: (planId) => pi.executePlan(planId),
     dismissPlan: (planId, exitPlanMode) => pi.dismissPlan(planId, exitPlanMode),
-    setExpertModeEnabled: (enabled) => pi.setExpertModeEnabled(enabled),
+    setImagePin: (sessionId, ref, enabled) => pi.setImagePin(sessionId, ref, enabled),
+    setSessionExpertMode: (sessionId, enabled) => pi.setSessionExpertMode(sessionId, enabled),
     updateExpertModeConfig: (patch) => pi.updateExpertModeConfig(patch),
     updateExpertPlanPathTier: (runId, pathId, tier) => pi.updateExpertPlanPathTier(runId, pathId, tier),
     executeExpertRun: (runId) => pi.executeExpertRun(runId),
     cancelExpertRun: (runId) => pi.cancelExpertRun(runId),
+    expertEvidence: request=>pi.expertEvidence(request),
+    resumeExpertRun: (request) => pi.resumeExpertRun(request),
     retryExpertTask: (runId, taskId, escalateToExpert) => pi.retryExpertTask(runId, taskId, escalateToExpert),
     dismissExpertRun: (runId) => pi.dismissExpertRun(runId),
     refreshContext: () => pi.refreshContext(),
@@ -339,6 +342,8 @@ function registerIpc(pi: PiHost): void {
     getSettings: () => pi.getSettings(),
     updateSettings: (patch) => pi.updateSettings(patch),
     saveModelsJson: (raw) => pi.saveModelsJson(raw),
+    getCodexSubscription: (force, provider) => pi.getCodexSubscription(force, provider),
+    setCodexFast: (enabled, provider) => pi.setCodexFast(enabled, provider),
     listProviderAccounts: () => pi.listProviderAccounts(),
     startProviderLogin: (providerId, authType) => pi.startProviderLogin(providerId, authType),
     submitProviderLoginPrompt: (flowId, promptId, value) => pi.submitProviderLoginPrompt(flowId, promptId, value),

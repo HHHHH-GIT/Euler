@@ -15,7 +15,8 @@ export interface RightWorkbenchProps {
   refreshTick: number;
   subagents: SubagentPreviewState[];
   selectedSubagentId: string | null;
-  onSelectSubagent: (agentId: string) => void;
+  locator?:import("@shared/ipc").ExpertLocator; runs?:import("@shared/ipc").ExpertRunState[];
+  onSelectSubagent: (agentId: string, locator?:import("@shared/ipc").ExpertLocator) => void;
   onStopSubagent: (agentId: string, cleanupWorktree?: boolean) => Promise<void>;
   onSendToSubagent: (
     agentId: string,
@@ -44,6 +45,7 @@ export function RightWorkbench({
   refreshTick,
   subagents,
   selectedSubagentId,
+  locator, runs,
   onSelectSubagent,
   onStopSubagent,
   onSendToSubagent,
@@ -127,11 +129,11 @@ export function RightWorkbench({
           />
         )}
         {activeTab === "subagents" && (
-          <SubagentPreviewPane
+          <SubagentPreviewPane sessionId={activeSessionId}
             activeWorkspace={activeWorkspace}
             subagents={subagents}
             selectedAgentId={selectedSubagentId}
-            onSelectAgent={onSelectSubagent}
+            locator={locator} runs={runs} onSelectAgent={onSelectSubagent}
             onStopAgent={onStopSubagent}
             onSendToAgent={onSendToSubagent}
             onInspectWorktreeDiff={inspectWorktree}

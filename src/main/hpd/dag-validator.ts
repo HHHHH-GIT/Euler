@@ -1,4 +1,5 @@
-import type { ExpertPlanPath, ExpertPlanTask, ExpertTier } from "@shared/ipc";
+import { validPolicy } from "./test-evidence";
+import type { AcceptanceItem, ExpertPlanPath, ExpertPlanTask, ExpertTier } from "@shared/ipc";
 
 export interface RawExpertPlanPath {
   id: string;
@@ -6,6 +7,7 @@ export interface RawExpertPlanPath {
   tier?: string;
   forkFromTaskId?: string;
   isJoin?: boolean;
+  separate?: boolean;
 }
 
 export interface RawExpertPlanTask {
@@ -15,13 +17,27 @@ export interface RawExpertPlanTask {
   pathId?: string;
   deps?: string[];
   ownedPaths?: string[];
+  testPolicy?: ExpertPlanTask["testPolicy"];
   acceptanceCommand?: string;
   acceptanceCriteria?: string;
+  acceptanceItems?: AcceptanceItem[];
 }
 
 export interface RawExpertPlanInput {
   paths?: RawExpertPlanPath[];
   tasks: RawExpertPlanTask[];
+  finalItems?: AcceptanceItem[];
+  finalCommand?: string;
+  finalTestPolicy?: ExpertPlanTask["testPolicy"];
+  exclusions?: string[];
+  preconditions?: string[];
+}
+
+export function validItems(items: AcceptanceItem[] | undefined): boolean {
+  return items === undefined || (Array.isArray(items) && items.every(item => item &&
+    typeof item.id === "string" && item.id.trim() && typeof item.description === "string" && item.description.trim() &&
+    typeof item.required === "boolean" && typeof item.evidence === "string" && item.evidence.trim()) &&
+    (!items.length || items.some(i => i.required)) && new Set(items.map(i => i.id.trim())).size === items.length);
 }
 
 export interface ValidatedExpertDag {
@@ -54,7 +70,7 @@ function normalizePathKey(p: string): string {
 function pathsOverlap(a: string, b: string): boolean {
   const na = normalizePathKey(a);
   const nb = normalizePathKey(b);
-  if (!na || !nb) return false;
+  if (!na || !nb || [na,nb].some(k => k === "." || /[*?\[]/.test(k))) return true;
   return na === nb || na.startsWith(`${nb}/`) || nb.startsWith(`${na}/`);
 }
 
@@ -86,6 +102,7 @@ export function validateExpertDag(
   maxRejections: number,
 ): ExpertDagValidationResult {
   const errors: string[] = [];
+  if (!validPolicy(input.finalTestPolicy) || input.finalTestPolicy && !input.finalCommand?.trim()) errors.push("最终测试契约无效");
   const rawTasks = Array.isArray(input?.tasks) ? input.tasks : [];
   if (rawTasks.length === 0) {
     return { ok: false, errors: ["任务列表 tasks 不能为空，至少需要 1 个可执行任务节点。"] };
@@ -101,7 +118,7 @@ export function validateExpertDag(
   for (let i = 0; i < rawPaths.length; i++) {
     const rp = rawPaths[i];
     const id = typeof rp?.id === "string" ? rp.id.trim() : "";
-    if (!id) {
+    if (!id || id==="@final" || Object.hasOwn(Object.prototype,id)) {
       errors.push(`第 ${i + 1} 条路径缺少有效的 id。`);
       continue;
     }
@@ -114,7 +131,7 @@ export function validateExpertDag(
       id,
       name: (typeof rp.name === "string" && rp.name.trim()) ? rp.name.trim() : id,
       tier,
-      effectiveTier: tier,
+      effectiveTier: tier, separate:rp.separate,
       colorIndex: pathMap.size % 6,
       forkFromTaskId: typeof rp.forkFromTaskId === "string" && rp.forkFromTaskId.trim() ? rp.forkFromTaskId.trim() : undefined,
       isJoin: typeof rp.isJoin === "boolean" ? rp.isJoin : undefined,
@@ -130,7 +147,7 @@ export function validateExpertDag(
     const rt = rawTasks[i];
     const id = typeof rt?.id === "string" ? rt.id.trim() : "";
     const title = typeof rt?.title === "string" ? rt.title.trim() : "";
-    if (!id) {
+    if (!id || id === "@final" || Object.hasOwn(Object.prototype,id)) {
       errors.push(`第 ${i + 1} 个任务缺少有效的 id。`);
       continue;
     }
@@ -141,11 +158,16 @@ export function validateExpertDag(
       errors.push(`任务 id 重复："${id}"（违反唯一归属契约）。`);
       continue;
     }
+    if ((rawPaths.length>1 && !rt.pathId) || rt.pathId!==undefined && (typeof rt.pathId!=="string" || !rt.pathId.trim())) errors.push("任务 "+id+" 缺少唯一的路径归属");
+    if (!validPolicy(rt.testPolicy) || rt.testPolicy && !rt.acceptanceCommand?.trim()) errors.push(id+" 测试契约或报告路径无效");
     const pathId = (typeof rt.pathId === "string" && rt.pathId.trim()) ? rt.pathId.trim() : defaultPathId;
     if (!pathId || !pathMap.has(pathId)) {
       errors.push(`任务 "${id}" 指向了不存在的路径 pathId="${pathId}"。`);
       continue;
     }
+    if ((rt.deps!==undefined && (!Array.isArray(rt.deps)||rt.deps.some(d=>typeof d!=="string" || !d.trim()))) ||
+        (rt.ownedPaths!==undefined && (!Array.isArray(rt.ownedPaths)||rt.ownedPaths.some(d=>typeof d!=="string" || !d.trim()))))
+      errors.push("任务 "+id+" 的依赖或分区无效");
     const deps = Array.isArray(rt.deps)
       ? [...new Set(rt.deps.filter((d): d is string => typeof d === "string" && d.trim().length > 0).map((d) => d.trim()))]
       : [];
@@ -153,9 +175,15 @@ export function validateExpertDag(
       ? [...new Set(rt.ownedPaths.filter((p): p is string => typeof p === "string" && p.trim().length > 0).map((p) => p.trim()))]
       : [];
 
+    if (ownedPaths.some(p => /^(?:[a-z]:|[\\/])|(?:^|[\\/])\.\.(?:$|[\\/])/i.test(p))) errors.push(`任务 ${id} 的文件范围必须位于工作区内`);
+    if (!validItems(rt.acceptanceItems)) { errors.push(`任务 ${id} 验收项缺少字段或 ID 重复`); continue; }
+    const criteria = typeof rt.acceptanceCriteria === "string" ? rt.acceptanceCriteria.trim() : "";
     const task: ExpertPlanTask = {
+      acceptanceItems: rt.acceptanceItems?.length ? structuredClone(rt.acceptanceItems) : [
+        { id: "AC-01", description: criteria || rt.description || title, required: true, evidence: "对应改动或实际验证结果" },
+      ],
       id,
-      orderIndex: i + 1,
+      orderIndex: i + 1, testPolicy:structuredClone(rt.testPolicy),
       title: title || id,
       description: typeof rt.description === "string" && rt.description.trim() ? rt.description.trim() : (title || id),
       pathId,
@@ -174,6 +202,29 @@ export function validateExpertDag(
     tasksByPath.set(pathId, list);
   }
 
+  for (const path of pathMap.values()) {
+    const first = tasksByPath.get(path.id)?.[0];
+    if (first && path.forkFromTaskId && !first.deps.includes(path.forkFromTaskId)) first.deps.push(path.forkFromTaskId);
+  }
+  // A node consuming upstream evidence waits for that producer. An integration
+  // check moves to the downstream producer, which must wait for its owner.
+  const evidenceEdges: string[] = [];
+  for (const task of taskMap.values()) {
+    for (const item of task.acceptanceItems ?? []) {
+      if ((item.stage && !["node", "integration", "final"].includes(item.stage)) ||
+          (item.evidenceSource && !["command", "review", "both"].includes(item.evidenceSource))) {
+        errors.push(`${task.id}/${item.id} 的阶段或证据来源无效`);
+      }
+      const producer = item.evidenceTaskId ? taskMap.get(item.evidenceTaskId) : task;
+      if (!producer || (item.stage === "integration" && !item.evidenceTaskId && !pathMap.get(task.pathId)?.isJoin && task.deps.length < 2)) {
+        errors.push(`${task.id}/${item.id} 需要有效的证据节点 evidenceTaskId`); continue;
+      }
+      if (producer === task || item.stage === "final") continue;
+      const [from, to] = item.stage === "integration" ? [task, producer] : [producer, task];
+      if (!to.deps.includes(from.id)) to.deps.push(from.id);
+      evidenceEdges.push(`${task.id}/${item.id} (${from.id} → ${to.id})`);
+    }
+  }
   // Validate dependency & forkFromTaskId references
   for (const task of taskMap.values()) {
     for (const dep of task.deps) {
@@ -265,7 +316,7 @@ export function validateExpertDag(
     return {
       ok: false,
       errors: [
-        `增广因果图存在环路（含显式依赖边与同路径串行顺序边），涉及节点：${cycleNodes.join(", ")}。请调整依赖或路径归属以消除死锁。`,
+        `增广因果图存在环路（含显式依赖边与同路径串行顺序边），涉及节点：${cycleNodes.join(", ")}。证据依赖：${evidenceEdges.join(", ")}。请调整依赖或路径归属以消除死锁。`,
       ],
     };
   }
@@ -313,32 +364,15 @@ export function validateExpertDag(
     }
   }
 
-  // Check if any pair of distinct paths can run concurrently (neither path strictly precedes the other)
   let hasParallelism = false;
   const warnings: string[] = [];
-  for (let i = 0; i < activePaths.length; i++) {
-    for (let j = i + 1; j < activePaths.length; j++) {
-      const seqA = tasksByPath.get(activePaths[i].id) ?? [];
-      const seqB = tasksByPath.get(activePaths[j].id) ?? [];
-      if (seqA.length === 0 || seqB.length === 0) continue;
-      const aBeforeB = ancestors.get(seqB[0].id)?.has(seqA[seqA.length - 1].id) ?? false;
-      const bBeforeA = ancestors.get(seqA[0].id)?.has(seqB[seqB.length - 1].id) ?? false;
-      if (!aBeforeB && !bBeforeA) {
-        hasParallelism = true;
-        // Check potential ownedPaths overlap between concurrent paths
-        const filesA = seqA.flatMap((t) => t.ownedPaths);
-        const filesB = seqB.flatMap((t) => t.ownedPaths);
-        for (const fa of filesA) {
-          for (const fb of filesB) {
-            if (pathsOverlap(fa, fb)) {
-              warnings.push(
-                `并行路径「${activePaths[i].name}」与「${activePaths[j].name}」的写入范围可能重叠（${fa} ↔ ${fb}）；若处于共享工作区并行模式，系统会自动错峰调度冲突节点。`,
-              );
-              break;
-            }
-          }
-        }
-      }
+  for (const [index,t] of orderedTasks.entries()) {
+    t.join = new Set(t.deps.map(dep=>taskMap.get(dep)?.pathId)).size >= 2;
+    for (const prior of orderedTasks.slice(0,index)) {
+      if (prior.pathId===t.pathId || ancestors.get(t.id)?.has(prior.id)) continue;
+      hasParallelism = true;
+      if (doOwnedPathsConflict(prior.ownedPaths,t.ownedPaths))
+        warnings.push("并行任务 "+prior.id+" 与 "+t.id+" 的写入范围可能重叠，共享工作区会自动错峰调度冲突节点。");
     }
   }
 

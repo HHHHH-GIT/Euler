@@ -1,6 +1,7 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, rmSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { randomUUID } from "node:crypto";
+import { realpathSync, mkdirSync } from "node:fs";
+import { basename, dirname, join, resolve } from "node:path";
 
 const NO_HOOKS = process.platform === "win32" ? "NUL" : "/dev/null";
 
@@ -47,7 +48,7 @@ export function getGitHeadSha(cwd: string): string | null {
 
 export function hasGitUncommittedChanges(cwd: string): boolean {
   const res = runGitSync(cwd, ["status", "--porcelain"]);
-  return res.ok && res.stdout.trim().length > 0;
+  return !res.ok || res.stdout.trim().length > 0;
 }
 
 /**
@@ -60,13 +61,11 @@ export function createHpdWorktree(options: {
   slug: string;
   baseRef?: string;
 }): { worktreePath: string; branch: string } {
-  const safeSlug = options.slug.replace(/[^a-z0-9_-]/gi, "-").slice(0, 48) || `hpd-${Date.now()}`;
+  const prefix = options.slug.replace(/[^a-z0-9_-]/gi, "-").slice(0, 48) || "hpd";
+  const safeSlug = `${prefix}-${randomUUID().slice(0, 12)}`;
   const worktreePath = join(options.worktreesBaseDir, safeSlug);
   const branch = `euler-hpd/${safeSlug}`;
   mkdirSync(options.worktreesBaseDir, { recursive: true });
-  if (existsSync(worktreePath)) {
-    rmSync(worktreePath, { recursive: true, force: true });
-  }
   const ref = options.baseRef?.trim() || "HEAD";
   const res = runGitSync(options.repoRoot, [
     "-c", `core.hooksPath=${NO_HOOKS}`,
@@ -103,11 +102,7 @@ export function commitWorktreeCheckpoint(worktreePath: string, message: string):
   return sha;
 }
 
-/**
- * Capture a frozen baseline commit in a temporary worktree mirroring the user's current
- * working tree (including uncommitted changes) if the user's workspace is dirty, or
- * simply return HEAD if clean.
- */
+/** Capture HEAD after the scheduler has checked for a clean worktree. */
 export function captureBaselineRef(repoRoot: string): string {
   const head = getGitHeadSha(repoRoot);
   if (!head) {
@@ -169,6 +164,7 @@ export function applyVerifiedResultToWorkspace(
   finalRef: string,
 ): { ok: boolean; changedFiles: string[]; error?: string } {
   const namesRes = runGitSync(repoRoot, ["diff", "--name-only", baseRef, finalRef]);
+  if (!namesRes.ok) return { ok: false, changedFiles: [], error: namesRes.stderr };
   const changedFiles = namesRes.ok
     ? namesRes.stdout.split(/\r?\n/).map((s) => s.trim()).filter(Boolean)
     : [];
@@ -176,6 +172,9 @@ export function applyVerifiedResultToWorkspace(
     return { ok: true, changedFiles: [] };
   }
 
+  if (hasGitUncommittedChanges(repoRoot) || runGitSync(repoRoot, ["rev-parse", "HEAD"]).stdout.trim() !== baseRef) {
+    return { ok: false, changedFiles, error: "工作区基线已改变，保留隔离结果，请处理更改后重试。" };
+  }
   // Generate binary-safe patch from baseRef..finalRef and apply to working tree
   let patchBuf: Buffer;
   try {
@@ -199,7 +198,7 @@ export function applyVerifiedResultToWorkspace(
   try {
     execFileSync(
       "git",
-      ["--no-pager", "--no-optional-locks", "-c", "core.fsmonitor=false", "apply", "--3way", "--whitespace=nowarn", "-"],
+      ["--no-pager", "--no-optional-locks", "-c", "core.fsmonitor=false", "apply", "--whitespace=nowarn", "-"],
       {
         cwd: repoRoot,
         input: patchBuf,
@@ -220,21 +219,26 @@ export function applyVerifiedResultToWorkspace(
   }
 }
 
-/**
- * Remove an HPD worktree and delete its temporary branch safely.
- */
-export function cleanupHpdWorktree(repoRoot: string, worktreePath?: string, branch?: string): void {
-  if (worktreePath) {
-    runGitSync(repoRoot, ["worktree", "remove", "--force", worktreePath]);
-    if (existsSync(worktreePath)) {
-      try {
-        rmSync(worktreePath, { recursive: true, force: true });
-      } catch {
-        // Best-effort cleanup
-      }
-    }
+// Restored records must still point to a managed checkout of this repository.
+export function isHpdWorktree(repoRoot: string, base: string, path: string, branch: string): boolean {
+  try {
+    const actual = realpathSync(path);
+    if (dirname(actual) !== realpathSync(base) || branch !== `euler-hpd/${basename(actual)}`) return false;
+    const commonDir = (dir: string) => {
+      const result = runGitSync(dir, ["rev-parse", "--path-format=absolute", "--git-common-dir"]);
+      if (!result.ok) throw new Error(result.stderr);
+      return realpathSync(result.stdout);
+    };
+    return actual !== realpathSync(repoRoot) && detectGitRepoRoot(path) === actual &&
+      runGitSync(path, ["branch", "--show-current"]).stdout === branch && commonDir(path) === commonDir(repoRoot);
+  } catch {
+    return false;
   }
-  if (branch && (branch.startsWith("euler-hpd/") || branch.startsWith("pi-agent/"))) {
+}
+
+export function cleanupHpdWorktree(repoRoot: string, base: string, path: string, branch: string): void {
+  if (!isHpdWorktree(repoRoot, base, path, branch)) return;
+  if (runGitSync(repoRoot, ["worktree", "remove", "--force", path]).ok) {
     runGitSync(repoRoot, ["branch", "-D", branch]);
   }
 }

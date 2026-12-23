@@ -1,0 +1,378 @@
+{
+  "note": "脱敏历史运行投影，仅作离线测试数据。命令均为样本字符串，勿在 Euler 工程执行。未包含用户完整需求、审批或业务源码。",
+  "plan": {
+    "paths": [
+      {
+        "id": "foundation",
+        "name": "工程地基与公共协议",
+        "tier": "expert",
+        "isJoin": false
+      },
+      {
+        "id": "backend",
+        "name": "库存账本与权限 API",
+        "tier": "expert",
+        "forkFromTaskId": "base",
+        "isJoin": false
+      },
+      {
+        "id": "frontend",
+        "name": "手机优先工作台",
+        "tier": "expert",
+        "forkFromTaskId": "base",
+        "isJoin": false
+      },
+      {
+        "id": "browser",
+        "name": "独立浏览器验收脚本",
+        "tier": "light",
+        "forkFromTaskId": "base",
+        "isJoin": false
+      },
+      {
+        "id": "integration",
+        "name": "接线、启动与交付说明",
+        "tier": "expert",
+        "isJoin": true
+      }
+    ],
+    "tasks": [
+      {
+        "id": "base",
+        "title": "搭建工程骨架并固定共享契约",
+        "pathId": "foundation",
+        "deps": [],
+        "ownedPaths": [
+          "package.json",
+          "package-lock.json",
+          ".gitignore",
+          "tsconfig.json",
+          "tsconfig.web.json",
+          "tsconfig.browser.json",
+          "vite.config.ts",
+          "shared/",
+          "tests/contract/"
+        ],
+        "acceptanceCommand": "npm run test:contract",
+        "acceptanceItems": [
+          {
+            "id": "base-auth",
+            "description": "会话、身份、门店作用域和老板专用操作的共享合同明确。",
+            "required": true,
+            "evidence": "共享类型和契约用例覆盖 Actor、Session、owner/clerk、门店目录与调货去向分离，错误包和 HTTP 状态，店员账号请求与安全响应。",
+            "stage": "node",
+            "evidenceTaskId": "base",
+            "evidenceSource": "both"
+          },
+          {
+            "id": "base-business",
+            "description": "商品／库存、进销／调货、流水历史、日报和精确日期金额字段可供所有下游使用。",
+            "required": true,
+            "evidence": "契约用例及源码覆盖商品/预警阈值、三种写入 payload、幂等键、范围与分页、金额/数量上限、单价和时间日期验证、报表行及店员响应脱敏字段约定。",
+            "stage": "node",
+            "evidenceTaskId": "base",
+            "evidenceSource": "both"
+          },
+          {
+            "id": "base-runner",
+            "description": "根脚本、锁文件、API 测试工厂接口与可访问控件约定对下游完整。",
+            "required": true,
+            "evidence": "根清单、锁文件、共享测试接口及契约文档可读，命令本节点只验证已存在的契约，不提前调用下游文件。",
+            "stage": "node",
+            "evidenceTaskId": "base",
+            "evidenceSource": "review"
+          }
+        ]
+      },
+      {
+        "id": "ledger",
+        "title": "实现 SQLite 库存、记账和成本核算",
+        "pathId": "backend",
+        "deps": [
+          "base"
+        ],
+        "ownedPaths": [
+          "server/core/",
+          "tests/core/"
+        ],
+        "acceptanceCommand": "npm run test:core",
+        "acceptanceItems": [
+          {
+            "id": "ledger-stock-tx",
+            "description": "库存、销售与双店调货原子化更新，幂等重放不重复记账。",
+            "required": true,
+            "evidence": "内存测试验证精确库存、强制中途异常无残留、库存不足无流水、幂等冲突及成本守恒；审查事务和约束。",
+            "stage": "node",
+            "evidenceTaskId": "ledger",
+            "evidenceSource": "both"
+          },
+          {
+            "id": "ledger-margin-seed",
+            "description": "成本分摊、日结、预警及种子账目可独立复算。",
+            "required": true,
+            "evidence": "测试断言分摊及清仓尾差、日界线、负毛利、零销售日期、阈值边界及自动恢复、样例初始化与空库无样例，种子由相同服务记账。",
+            "stage": "node",
+            "evidenceTaskId": "ledger",
+            "evidenceSource": "command"
+          }
+        ]
+      },
+      {
+        "id": "ui",
+        "title": "实现手机工作台与老板日报",
+        "pathId": "frontend",
+        "deps": [
+          "base"
+        ],
+        "ownedPaths": [
+          "web/ui/"
+        ],
+        "acceptanceCommand": "npm run typecheck:web",
+        "acceptanceItems": [
+          {
+            "id": "ui-views",
+            "description": "中文手机和桌面视图已实现，包括员工和老板两套可见操作。",
+            "required": true,
+            "evidence": "对照组件源文件和共享协议核对页面、可访问标签、响应式 CSS、账本状态、报告口径和老板设置；前端类型检查。",
+            "stage": "node",
+            "evidenceTaskId": "ui",
+            "evidenceSource": "both"
+          },
+          {
+            "id": "ui-states",
+            "description": "录单和筛选提供加载、无数据、错误、保存中与重试反馈。",
+            "required": true,
+            "evidence": "静态复核未写入假经营数据；检查金额分转换、同一操作重试规则、店员界面不渲染不允许资料、跳转与 API 请求绑定。",
+            "stage": "node",
+            "evidenceTaskId": "ui",
+            "evidenceSource": "review"
+          }
+        ]
+      },
+      {
+        "id": "browser-checks",
+        "title": "编写桌面与手机独立验收脚本",
+        "pathId": "browser",
+        "deps": [
+          "base"
+        ],
+        "ownedPaths": [
+          "scripts/browser/"
+        ],
+        "acceptanceCommand": "npm run verify:browser:script",
+        "acceptanceItems": [
+          {
+            "id": "browser-script",
+            "description": "脚本本地可类型检查／自检，不必启动网页。",
+            "required": true,
+            "evidence": "verify:browser:script 对脚本配置、浏览器发现或报告纯逻辑进行独立检查；被汇聚提供的运行期夹具不能是本地自检前提。",
+            "stage": "node",
+            "evidenceTaskId": "browser-checks",
+            "evidenceSource": "command"
+          },
+          {
+            "id": "browser-cases",
+            "description": "已编写真实多角色录单、报告和手机视觉流程，失败能定位。",
+            "required": true,
+            "evidence": "只读复核测试用例覆盖最终项指定操作、两个视口、截图文件、权限/页面异常断言、隔离数据库与清理；本节点不声称流程实际跑通过。",
+            "stage": "node",
+            "evidenceTaskId": "browser-checks",
+            "evidenceSource": "review"
+          }
+        ]
+      },
+      {
+        "id": "api",
+        "title": "实现登录、门店隔离与经营 API",
+        "pathId": "backend",
+        "deps": [
+          "ledger"
+        ],
+        "ownedPaths": [
+          "server/http/",
+          "tests/api/"
+        ],
+        "acceptanceCommand": "npm run test:api",
+        "acceptanceItems": [
+          {
+            "id": "api-roles",
+            "description": "真实 HTTP 按角色过滤读、写、报表与管理。",
+            "required": true,
+            "evidence": "本地实际请求验证 401、403、合法老板/店员操作、交叉门店拒绝、去向 DTO、双方调货可见和第三店不可见、店员无售出成本，注销会话失效；只读审查权限集中执行。",
+            "stage": "node",
+            "evidenceTaskId": "api",
+            "evidenceSource": "both"
+          },
+          {
+            "id": "api-business",
+            "description": "完整 API 向客户端返回权威库存与稳定的错误和流水结果。",
+            "required": true,
+            "evidence": "API 独立测试断言新增目录、进销调客户端可用 DTO、库存不足、超界输入、幂等及报表精确数值，不依赖网页。",
+            "stage": "node",
+            "evidenceTaskId": "api",
+            "evidenceSource": "command"
+          }
+        ]
+      },
+      {
+        "id": "join",
+        "title": "接通应用、样例启动与 Windows 交付",
+        "pathId": "integration",
+        "deps": [
+          "api",
+          "ui",
+          "browser-checks"
+        ],
+        "ownedPaths": [
+          "index.html",
+          "web/main.tsx",
+          "server/entry/",
+          "scripts/startup/",
+          "README.md"
+        ],
+        "acceptanceCommand": "npm run typecheck && npm run build && npm run verify:startup",
+        "acceptanceItems": [
+          {
+            "id": "join-entry-local",
+            "description": "网页、正式初始化和样例启动入口真实存在，README 可审查。",
+            "required": true,
+            "evidence": "读取入口、npm 脚本及 README，确认 Windows 命令、端口、联网边界、路径、样例凭据、备份及验证命令；不要求 final 记录先存在。",
+            "stage": "node",
+            "evidenceTaskId": "join",
+            "evidenceSource": "review"
+          },
+          {
+            "id": "join-wiring-smoke",
+            "description": "一条同源入口连接已构建网页和真实 API，两个数据库启动流程正确。",
+            "required": true,
+            "evidence": "汇聚命令执行 typecheck、build、verify:startup，临时库验证 HTML/静态、API JSON、真实登录、样例隔离及重启、正式首次创建；复核关键控件匹配真实脚本定位。",
+            "stage": "integration",
+            "evidenceTaskId": "join",
+            "evidenceSource": "both"
+          }
+        ]
+      }
+    ],
+    "finalCommand": "npm run verify:all",
+    "finalItems": [
+      {
+        "id": "final-inventory-ledger",
+        "description": "从全新的测试库完整验算进货、销售、调出调入、缺货、原子回滚、防重复和每日毛利。",
+        "required": true,
+        "evidence": "本轮 `npm run verify:all` 的库存和 API 子阶段输出；独立数值用例比对库存、营收、已售成本、毛利及调货成本守恒，含成本尾差、跨北京时间日界线、低于成本售价和模拟事务失败；退出状态真实可查。",
+        "stage": "final",
+        "evidenceTaskId": "join",
+        "evidenceSource": "command"
+      },
+      {
+        "id": "final-role-isolation",
+        "description": "两名不同门店店员的库存、流水与写入严格隔离，老板可查各店和全部，店员看不到日报。",
+        "required": true,
+        "evidence": "本轮 API 子阶段断言未登录拒绝、两个独立角色会话、非本店过滤和写入拒绝、调货仅涉及双方可见、只读去向无库存字段、老板日报筛选与店员无老板数据、注销失效；审查服务端统一权限与会话派生，不能只依靠隐藏页面。",
+        "stage": "final",
+        "evidenceTaskId": "join",
+        "evidenceSource": "both"
+      },
+      {
+        "id": "final-browser-workflow",
+        "description": "真实浏览器中能完成关键店员与老板流程，库存、预警和利润由实际 API 返回且刷新后仍在。",
+        "required": true,
+        "evidence": "本轮浏览器子阶段通过：手机店员进货→销售→缺货→调出；另一店员登录确认到账与可见范围；桌面老板查全店／单店、日报和流水，完成一条设置写入；覆盖重复点击或请求失败导致的无重复／无虚假成功；报告在 artifacts/verification/。",
+        "stage": "final",
+        "evidenceTaskId": "join",
+        "evidenceSource": "command"
+      },
+      {
+        "id": "final-phone-visual",
+        "description": "手机界面清爽、记账触屏可用；桌面导航、列表和报表清晰。",
+        "required": true,
+        "evidence": "浏览器断言桌面和 390×844 手机关键页无页面横向溢出、主要控件可操作、无未处理页面异常；只读查看桌面 1440×900 首屏与滚动、手机概览和记账截图，核对层级、对比度、不截字及遮挡。",
+        "stage": "final",
+        "evidenceTaskId": "join",
+        "evidenceSource": "both"
+      },
+      {
+        "id": "final-windows-handoff",
+        "description": "使用同一套 Windows 启动入口可体验样例，也可启用无样例数据的正式账本。",
+        "required": true,
+        "evidence": "启动子阶段以临时数据库验证样例登录和重启保留、干净初始化并能登录、不覆盖已有老板、静态服务及文件隔离；审查 README Node 要求、Windows 命令、访问地址、样例登录、备份、可信 Wi‑Fi 范围和实际验收产物路径。",
+        "stage": "final",
+        "evidenceTaskId": "join",
+        "evidenceSource": "both"
+      }
+    ]
+  },
+  "historical": {
+    "approved": 1,
+    "interventions": 1,
+    "autoRecoveries": 6,
+    "workerCount": 5,
+    "nodeReviewerCount": 6,
+    "ledger": [
+      {
+        "command": "npm run test:core",
+        "exitCode": 0,
+        "timedOut": false,
+        "cancelled": false,
+        "observedCounts": {
+          "tests": 0,
+          "pass": 0,
+          "skipped": 0
+        },
+        "confidence": 98,
+        "checks": {
+          "ledger-stock-tx": "failed",
+          "ledger-margin-seed": "failed"
+        }
+      },
+      {
+        "command": "npm run test:core",
+        "exitCode": 0,
+        "timedOut": false,
+        "cancelled": false,
+        "observedCounts": {
+          "tests": 0,
+          "pass": 0,
+          "skipped": 0
+        },
+        "confidence": 99,
+        "checks": {
+          "ledger-stock-tx": "failed",
+          "ledger-margin-seed": "failed"
+        }
+      },
+      {
+        "command": "npm run test:core",
+        "exitCode": 0,
+        "timedOut": false,
+        "cancelled": false,
+        "observedCounts": {
+          "tests": 10,
+          "pass": 10,
+          "skipped": 0
+        },
+        "confidence": 99,
+        "checks": {
+          "ledger-stock-tx": "passed",
+          "ledger-margin-seed": "passed"
+        }
+      }
+    ],
+    "beforeRound3": "manual repair",
+    "finalConfidence": 95
+  },
+  "candidate": {
+    "A": [
+      "base",
+      "ui"
+    ],
+    "B": [
+      "ledger",
+      "api",
+      "join"
+    ],
+    "C": [
+      "browser-checks"
+    ]
+  }
+}

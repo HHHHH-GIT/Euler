@@ -1,7 +1,8 @@
+import { CodexSubscriptionPanel } from "./CodexSubscriptionPanel";
+import { AddMenu } from "./AddMenu";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   Plus,
-  Terminal,
   ChevronDown,
   ArrowUp,
   Square,
@@ -58,6 +59,7 @@ export interface ComposerProps {
   permissionMode: PermissionMode;
   planReturnMode?: ExecutionPermissionMode;
   expertModeEnabled?: boolean;
+  onToggleExpertMode: (enabled: boolean) => Promise<void>;
   onSelectPermissionMode: (mode: PermissionMode) => Promise<void>;
   skills: SkillItem[];
   commands: SlashCommandItem[];
@@ -99,16 +101,6 @@ const PERMISSION_OPTIONS: Array<{
   },
 ];
 
-const QUICK_COMMANDS: Array<{ label: string; command: string; hint: string }> = [
-  { label: "进入规划模式", command: "/plan", hint: "/plan" },
-  { label: "整理记忆", command: "/memory sync", hint: "/memory sync" },
-  { label: "压缩上下文", command: "/compact", hint: "/compact" },
-  { label: "刷新扩展与技能", command: "/reload", hint: "/reload" },
-  { label: "环境自检", command: "/agent-doctor", hint: "/agent-doctor" },
-  { label: "查看子代理", command: "/agents", hint: "/agents" },
-  { label: "新建对话", command: "/new", hint: "/new" },
-];
-
 type AutocompleteState =
   | { kind: "skill"; query: string; startIdx: number }
   | { kind: "command"; query: string; startIdx: number }
@@ -141,7 +133,7 @@ export function Composer(props: ComposerProps) {
     onCompactNow,
     permissionMode,
     planReturnMode = "regular",
-    expertModeEnabled = false,
+    expertModeEnabled = false, onToggleExpertMode,
     onSelectPermissionMode,
     skills,
     commands,
@@ -223,7 +215,7 @@ export function Composer(props: ComposerProps) {
           tag: s.source,
         }));
     }
-    return commands
+    return commands.filter(c => !expertModeEnabled || c.name !== "plan")
       .filter(
         (c) =>
           !autocomplete.query ||
@@ -238,7 +230,7 @@ export function Composer(props: ComposerProps) {
         secondary: c.description,
         tag: c.source === "builtin" ? "内置" : c.source === "extension" ? "扩展" : c.source === "prompt" ? "模板" : "技能",
       }));
-  }, [autocomplete, skills, commands]);
+  }, [autocomplete, skills, commands, expertModeEnabled]);
 
   useEffect(() => {
     setSelectedAcIdx(0);
@@ -299,13 +291,9 @@ export function Composer(props: ComposerProps) {
     visiblePermissionOptions.find((p) => p.id === effectiveDisplayPerm) ??
     visiblePermissionOptions[0] ??
     PERMISSION_OPTIONS[1];
-  const visibleQuickCommands = useMemo(
-    () =>
-      expertModeEnabled
-        ? QUICK_COMMANDS.filter((c) => c.command !== "/plan")
-        : QUICK_COMMANDS,
-    [expertModeEnabled],
-  );
+  const addButton = useRef<HTMLButtonElement>(null);
+  const availableCommands = useMemo(() => commands.filter(c => !expertModeEnabled || c.name !== "plan"), [commands, expertModeEnabled]);
+  const closeAdd = () => { setOpenMenu(null); addButton.current?.focus(); };
   const canSend = value.trim().length > 0 || attachments.length > 0;
   const queuedSteering = queuedMessages?.steering ?? [];
   const queuedFollowUp = queuedMessages?.followUp ?? [];
@@ -470,7 +458,7 @@ export function Composer(props: ComposerProps) {
         )}
 
         {/* Autocomplete Floating Menu ($skill / /command) */}
-        {autocomplete && acItems.length > 0 && (
+        {!openMenu && autocomplete && acItems.length > 0 && (
           <div
             className="absolute bottom-full left-0 mb-2 z-50 w-full max-w-[460px] rounded-[12px] border border-[var(--border-subtle)] bg-[var(--bg-popover)] py-1.5"
             style={{ boxShadow: "var(--shadow-popover)" }}
@@ -508,11 +496,11 @@ export function Composer(props: ComposerProps) {
           </div>
         )}
 
-        {/* Composer Card (supports Drag & Drop file/image upload + Expert Mode flowing aurora rim) */}
+        {/* Composer Card (supports Drag & Drop file/image upload) */}
         <div
           data-testid="composer-shell"
           data-expert-mode={expertModeEnabled ? "true" : "false"}
-          className={expertModeEnabled && !isDragOver ? "euler-expert-composer" : ""}
+          className="composer-shell"
         >
         <div
           onDragOver={(e) => {
@@ -539,12 +527,10 @@ export function Composer(props: ComposerProps) {
           className={`relative rounded-[14px] bg-[var(--bg-surface)] ${
             isDragOver
               ? "border border-[var(--accent)] bg-[var(--accent-soft)]"
-              : expertModeEnabled
-                ? "border border-transparent"
-                : "border border-[var(--border-default)] focus-within:border-[var(--border-strong)]"
+              : "border border-[var(--border-default)] focus-within:border-[var(--border-strong)]"
           }`}
           style={{
-            boxShadow: expertModeEnabled ? undefined : "var(--shadow-composer)",
+            boxShadow: "var(--shadow-composer)",
             transition: "border-color 160ms var(--ease-out), background-color 160ms var(--ease-out)",
           }}
         >
@@ -666,124 +652,60 @@ export function Composer(props: ComposerProps) {
                 if (canSend) void onSend(isStreaming ? streamingBehavior : undefined);
               }
             }}
-            placeholder={
-              isStreaming
-                ? streamingBehavior === "steer"
-                  ? "输入内容直接引导…"
-                  : "输入内容加入排队…"
-                : expertModeEnabled
-                  ? "描述复杂任务或问题，将自动规划并多路径并行交付…（$ 技能，/ 命令）"
-                  : "输入消息…（$ 技能，/ 命令）"
-            }
+            placeholder="输入消息…"
             rows={1}
             className="w-full resize-none border-0 bg-transparent px-4 pt-3.5 pb-2 text-[14px] leading-relaxed text-[var(--text-primary)] placeholder:text-[var(--text-faint)] focus:outline-none"
           />
 
           {/* Bottom Toolbar — STRICT Left-to-Right Order:
               1) + Upload
-              2) Quick Commands dropdown
+              2) Session mode
               3) Model Selector
               4) Context Window circular ring
               5) Permission Mode (Plan / 常规 / 完全权限)
               6) Send / Stop button */}
           <div
             ref={toolbarRef}
-            className="flex items-center justify-between gap-2 px-3 pb-2.5 pt-1"
+            className="composer-tools flex items-center justify-between gap-2 px-3 pb-2.5 pt-1"
           >
-            {/* Left cluster: 1) + Upload, 2) Quick Commands, 3) Model Selector */}
             <div className="flex items-center gap-1 min-w-0">
-              {/* 1. + Upload button */}
-              <button
-                type="button"
-                onClick={() => void onPickAttachments()}
-                title="上传文件或图片"
-                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
-                style={{ transition: "background-color 150ms var(--ease-out), color 150ms var(--ease-out)" }}
-              >
-                <Plus className="h-4 w-4" />
-              </button>
-
-              {/* 2. Quick Commands Dropdown */}
-              <div className="relative">
-                <button
-                  type="button"
+              <div className="relative shrink-0">
+                <button ref={addButton} type="button" aria-label="添加或运行" aria-expanded={openMenu === "quick"}
                   onClick={() => setOpenMenu(openMenu === "quick" ? null : "quick")}
-                  className="inline-flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-[13px] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
-                  style={{ transition: "background-color 150ms var(--ease-out), color 150ms var(--ease-out)" }}
-                >
-                  <Terminal className="h-3.5 w-3.5 text-[var(--text-muted)]" />
-                  <span>快捷命令</span>
-                  <ChevronDown className="h-3.5 w-3.5 text-[var(--text-faint)]" />
-                </button>
-                {openMenu === "quick" && (
-                  <div
-                    className="absolute bottom-10 left-0 z-50 w-[264px] rounded-[12px] border border-[var(--border-subtle)] bg-[var(--bg-popover)] py-1.5"
-                    style={{ boxShadow: "var(--shadow-popover)" }}
-                  >
-                    <div className="px-3 py-1 text-[12px] font-medium text-[var(--text-muted)]">
-                      常用命令
-                    </div>
-                    {visibleQuickCommands.map((item) => (
-                      <button
-                        key={item.command}
-                        type="button"
-                        onClick={() => {
-                          setOpenMenu(null);
-                          void onTriggerQuickCommand(item.command);
-                        }}
-                        className="w-full flex items-center justify-between px-3 py-1.5 text-left text-[13px] hover:bg-[var(--bg-hover)]"
-                      >
-                        <span className="text-[var(--text-primary)]">{item.label}</span>
-                        <span className="font-mono-code text-[12px] text-[var(--text-muted)]">
-                          {item.hint}
-                        </span>
-                      </button>
-                    ))}
-                    {skills.length > 0 && (
-                      <>
-                        <div className="my-1 border-t border-[var(--border-subtle)]" />
-                        <div className="px-3 py-1 text-[12px] font-medium text-[var(--text-muted)]">
-                          已加载技能 ($)
-                        </div>
-                        <div className="max-h-40 overflow-y-auto">
-                          {skills.slice(0, 8).map((s) => (
-                            <button
-                              key={s.name}
-                              type="button"
-                              onClick={() => {
-                                setOpenMenu(null);
-                                const prefix = value.trim() ? `${value} ` : "";
-                                onChange(`${prefix}$${s.name} `);
-                                textareaRef.current?.focus();
-                              }}
-                              className="w-full flex items-center justify-between gap-2 px-3 py-1.5 text-left text-[13px] hover:bg-[var(--bg-hover)]"
-                            >
-                              <span className="font-mono-code text-[var(--text-primary)] truncate">
-                                ${s.name}
-                              </span>
-                              <span className="text-[12px] text-[var(--text-faint)] shrink-0">
-                                插入
-                              </span>
-                            </button>
-                          ))}
-                        </div>
-                      </>
-                    )}
-                  </div>
-                )}
+                  className="flex size-8 items-center justify-center rounded-lg text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]"><Plus size={17}/></button>
+                {openMenu === "quick" && <AddMenu commands={availableCommands} skills={skills} close={closeAdd}
+                  upload={() => { closeAdd(); void onPickAttachments().finally(() => textareaRef.current?.focus()); }}
+                  choose={(action, execute) => {
+                    closeAdd();
+                    if (execute) { void onTriggerQuickCommand(action); return; }
+                    const el = textareaRef.current;
+                    const skill = action.startsWith("$");
+                    const start = skill ? el?.selectionStart ?? value.length : 0;
+                    const end = skill ? el?.selectionEnd ?? start : 0;
+                    const prefix = value.slice(0,start);
+                    const inserted = `${prefix}${prefix && !/\s$/.test(prefix) ? " " : ""}${action} `;
+                    onChange(inserted + value.slice(end));
+                    setCursorPos(inserted.length);
+                    requestAnimationFrame(() => { el?.focus(); el?.setSelectionRange(inserted.length, inserted.length); });
+                  }}/>}
               </div>
+              <button type="button" role="switch" aria-checked={expertModeEnabled} aria-label="专家模式"
+                className="expert-switch" onClick={() => {setOpenMenu(null); void onToggleExpertMode(!expertModeEnabled);}}>
+                专家模式<span aria-hidden="true"/>
+              </button>
 
               {/* 3. Model Selector */}
               <div className="relative min-w-0">
                 <button
                   type="button"
                   onClick={() => setOpenMenu(openMenu === "model" ? null : "model")}
-                  className="inline-flex h-8 max-w-[240px] items-center gap-1.5 rounded-lg px-2.5 text-[13px] text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+                  className="inline-flex h-8 max-w-[min(240px,100%)] items-center gap-1.5 rounded-lg px-2.5 text-[13px] text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
                   style={{ transition: "background-color 150ms var(--ease-out)" }}
                 >
                   <span className="truncate font-medium">
                     {currentModelObj?.name || activeModel?.id || "选择模型"}
                   </span>
+                  {currentModelObj?.codexFast && <span className="shrink-0 text-[12px] text-[var(--accent)]">Fast</span>}
                   {currentModelObj?.reasoning && thinkingLevel !== "off" && (
                     <span className="text-[12px] text-[var(--text-muted)] shrink-0">
                       {THINKING_LABELS[thinkingLevel] ?? thinkingLevel}
@@ -794,7 +716,7 @@ export function Composer(props: ComposerProps) {
 
                 {openMenu === "model" && (
                   <div
-                    className="absolute bottom-10 left-0 z-50 w-[340px] rounded-[12px] border border-[var(--border-subtle)] bg-[var(--bg-popover)] p-2.5"
+                    className="absolute bottom-10 left-0 z-50 w-[340px] composer-model-menu max-h-[min(65vh,540px)] overflow-y-auto rounded-[12px] border border-[var(--border-subtle)] bg-[var(--bg-popover)] p-2.5"
                     style={{ boxShadow: "var(--shadow-popover)" }}
                   >
                     <div className="flex items-center gap-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-2.5 py-1.5 mb-2">
@@ -833,6 +755,9 @@ export function Composer(props: ComposerProps) {
                       </div>
                     )}
 
+                    {currentModelObj?.codexSubscription && (
+                      <CodexSubscriptionPanel key={currentModelObj.provider + "/" + currentModelObj.id} provider={currentModelObj.provider} compact supported={currentModelObj.codexFast !== undefined} />
+                    )}
                     <div className="max-h-64 overflow-y-auto space-y-2">
                       {groupedModels.length === 0 ? (
                         <div className="py-4 text-center text-[13px] text-[var(--text-muted)]">

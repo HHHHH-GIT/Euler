@@ -204,3 +204,5 @@ export const EulerIdentityFormula: React.FC<EulerIdentityFormulaProps> = ({
     </div>
   );
 };
+
+export const EULER_ARCS = [ARC_0_FRONT, ARC_1_BACK, ARC_2_FRONT, ARC_3_BACK, ARC_4_FRONT] as const;

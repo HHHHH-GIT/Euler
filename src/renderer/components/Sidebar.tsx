@@ -49,8 +49,6 @@ export interface SidebarProps {
   theme: ThemeMode;
   collapsed?: boolean;
   onToggleCollapse?: () => void;
-  expertModeEnabled: boolean;
-  onToggleExpertMode: (enabled: boolean) => void | Promise<void>;
   onAddWorkspace: () => Promise<void>;
   onSelectWorkspace: (workspacePath: string) => Promise<void>;
   onRemoveWorkspace: (workspacePath: string) => Promise<void>;
@@ -108,8 +106,6 @@ export function Sidebar(props: SidebarProps) {
     theme,
     collapsed = false,
     onToggleCollapse,
-    expertModeEnabled,
-    onToggleExpertMode,
     onAddWorkspace,
     onSelectWorkspace,
     onRemoveWorkspace,
@@ -342,33 +338,6 @@ export function Sidebar(props: SidebarProps) {
 
         {/* Primary Compact Rail Actions */}
         <div className="flex w-full flex-col items-center gap-1.5 py-2.5">
-          <button
-            type="button"
-            role="switch"
-            aria-checked={expertModeEnabled}
-            data-testid="mini-rail-expert-toggle"
-            onClick={() => void onToggleExpertMode(!expertModeEnabled)}
-            title={
-              expertModeEnabled
-                ? "Expert Mode 已开启（点击关闭）"
-                : "开启 Expert Mode（多路径规划与并行验收）"
-            }
-            className={`relative flex h-9 w-9 items-center justify-center rounded-[10px] border transition-all ${
-              expertModeEnabled
-                ? "border-[var(--accent)]/40 bg-[var(--accent-soft)] text-[var(--accent)] shadow-[0_0_12px_-3px_rgba(37,99,235,0.35)]"
-                : "border-transparent text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
-            }`}
-            style={{ transitionDuration: "160ms", transitionTimingFunction: "var(--ease-out)" }}
-          >
-            <Workflow className="h-[17px] w-[17px]" />
-            <span
-              className={`absolute right-1.5 top-1.5 h-1.5 w-1.5 rounded-full transition-colors ${
-                expertModeEnabled ? "bg-[var(--accent)]" : "bg-transparent"
-              }`}
-            />
-          </button>
-
-          <div className="my-0.5 h-px w-6 bg-[var(--border-subtle)]" />
 
           <button
             type="button"
@@ -462,7 +431,7 @@ export function Sidebar(props: SidebarProps) {
 
   return (
     <aside className="flex h-full w-full flex-col bg-[var(--bg-sidebar)] border-r border-[var(--border-subtle)] select-none">
-      {/* Top Brand + Expert Mode Toggle + Primary Actions (Frameless Drag Bar) */}
+      {/* Top Brand + Primary Actions (Frameless Drag Bar) */}
       <div className="pi-drag-region flex h-[44px] shrink-0 items-center justify-between gap-2 px-3 border-b border-[var(--border-subtle)]">
         <div className="flex items-center gap-2 min-w-0 shrink-0">
           <EulerLogo size={22} />
@@ -471,49 +440,6 @@ export function Sidebar(props: SidebarProps) {
           </span>
         </div>
 
-        {/* Expert Mode Label + Sleek Blue Pill Switch */}
-        <div className="pi-no-drag flex items-center gap-1.5 shrink-0">
-          <button
-            type="button"
-            role="switch"
-            aria-checked={expertModeEnabled}
-            aria-label="Expert Mode"
-            data-testid="sidebar-expert-toggle"
-            onClick={() => void onToggleExpertMode(!expertModeEnabled)}
-            title={
-              expertModeEnabled
-                ? "Expert Mode 已开启：多路径规划、并行执行与独立验收"
-                : "开启 Expert Mode：先只读规划 DAG，确认后多路径并行执行并独立验收"
-            }
-            className="group inline-flex items-center gap-1.5 rounded-full px-1.5 py-0.5 hover:bg-[var(--bg-hover)]/75 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]/40"
-            style={{ transition: "background-color 150ms var(--ease-out)" }}
-          >
-            <span
-              className={`whitespace-nowrap text-[11.5px] font-medium tracking-[-0.01em] transition-colors ${
-                expertModeEnabled
-                  ? "text-[var(--accent)]"
-                  : "text-[var(--text-muted)] group-hover:text-[var(--text-primary)]"
-              }`}
-            >
-              Expert Mode
-            </span>
-            <span
-              className={`relative inline-flex h-[18px] w-[32px] shrink-0 items-center rounded-full border transition-colors ${
-                expertModeEnabled
-                  ? "border-[var(--accent)] bg-[var(--accent)]"
-                  : "border-[var(--border-default)] bg-[var(--bg-hover)]"
-              }`}
-              style={{ transitionDuration: "180ms", transitionTimingFunction: "var(--ease-out)" }}
-            >
-              <span
-                className={`pointer-events-none inline-block h-[13px] w-[13px] rounded-full bg-white shadow-sm transition-transform ${
-                  expertModeEnabled ? "translate-x-[15px]" : "translate-x-[2px]"
-                }`}
-                style={{ transitionDuration: "180ms", transitionTimingFunction: "var(--ease-out)" }}
-              />
-            </span>
-          </button>
-        </div>
 
         <div className="pi-no-drag flex items-center gap-0.5 shrink-0">
           <button

@@ -1,3 +1,4 @@
+import { ReadingSession, usePanel, Fold } from "./Reading";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   ChevronDown,
@@ -465,17 +466,19 @@ export function ToolCallGroupView({ tools }: { tools: ChatToolCallBlock[] }) {
 }
 
 export function SubagentMailboxNoticeView({
+  noticeId,
   text,
   meta,
   subagentsById,
   onOpenSubagent,
 }: {
   text: string;
+  noticeId?: string;
   meta?: ChatSubagentMailboxMeta;
   subagentsById?: Record<string, SubagentPreviewState>;
   onOpenSubagent?: (agentId: string) => void;
 }) {
-  const [expanded, setExpanded] = useState(false);
+  const [expanded, setExpanded] = usePanel(`${React.useContext(ReadingSession)}:notice:${noticeId}`,false);
   const firstLine = useMemo(() => text.split(/\r?\n/, 1)[0]?.trim() || "子代理结果回报", [text]);
   const isError = meta?.status === "failed" || /\bfailed\b/i.test(firstLine);
   const isPaused = meta?.status === "budget_paused";
@@ -502,7 +505,7 @@ export function SubagentMailboxNoticeView({
       <div className="flex min-w-0 items-center gap-2 px-3 py-1.5 text-[12.5px]">
         <button
           type="button"
-          onClick={() => setExpanded((v) => !v)}
+          onClick={() => setExpanded(!expanded)}
           className="flex min-w-0 flex-1 items-center gap-2 text-left hover:text-[var(--text-primary)]"
         >
           {expanded ? (
@@ -542,7 +545,7 @@ export function SubagentMailboxNoticeView({
       </div>
       {expanded && (
         <div className="border-t border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-2.5 text-[12.5px] leading-relaxed text-[var(--text-secondary)] whitespace-pre-wrap break-words max-h-72 overflow-y-auto">
-          {text}
+          <MarkdownView content={text}/>
         </div>
       )}
     </div>
@@ -941,6 +944,8 @@ export function MessageBlocks({
   baseCwd,
 }: MessageBlocksProps) {
   const segments = useMemo(() => segmentBlocks(blocks), [blocks]);
+  const session = React.useContext(ReadingSession);
+  const notices = segments.filter(seg => seg.kind === "subagent_mailbox");
 
   return (
     <div className="min-w-0 max-w-full space-y-1.5">
@@ -952,15 +957,12 @@ export function MessageBlocks({
           return <InlineErrorBanner key={seg.block.id} text={seg.block.text} />;
         }
         if (seg.kind === "subagent_mailbox") {
-          return (
-            <SubagentMailboxNoticeView
-              key={seg.block.id}
-              text={seg.block.text}
-              meta={seg.block.meta}
-              subagentsById={subagentsById}
-              onOpenSubagent={onOpenSubagent}
-            />
-          );
+          if (seg !== notices[0]) return null;
+          const key = `${session}:reports:${seg.block.id}`;
+          return <Fold key={key} id={key} title={`子代理汇报 · ${notices.length}`}>
+            {notices.map(({block}) => <SubagentMailboxNoticeView key={block.id} noticeId={block.id}
+              text={block.text} meta={block.meta} subagentsById={subagentsById} onOpenSubagent={onOpenSubagent}/>)}
+          </Fold>;
         }
         if (seg.kind === "tool_single") {
           const linkedAgents = hideSubagentCards ? [] : collectLinkedAgents([seg.block], subagentsById);
@@ -1206,20 +1208,9 @@ export const AssistantTurnView = React.memo(function AssistantTurnView({
     };
   }, [allBlocks, subagentsById]);
 
-  const userToggledRef = useRef(false);
-  // Once final summary phase is reached and prior workflow steps are done, default to collapsed for clean reading.
-  const [workflowExpanded, setWorkflowExpanded] = useState(() => !hasCollapsibleWorkflow);
-
-  useEffect(() => {
-    if (userToggledRef.current) return;
-    if (
-      hasCollapsibleWorkflow &&
-      workflowSummary.runningTools === 0 &&
-      !workflowSummary.hasStreamingThinking
-    ) {
-      setWorkflowExpanded(false);
-    }
-  }, [hasCollapsibleWorkflow, workflowSummary.runningTools, workflowSummary.hasStreamingThinking]);
+  const [workflowChoice, setWorkflowExpanded] = usePanel<boolean | null>(
+    `${React.useContext(ReadingSession)}:workflow:${messages[0]?.id}`,null);
+  const workflowExpanded = workflowChoice ?? (!hasCollapsibleWorkflow || workflowSummary.runningTools > 0 || workflowSummary.hasStreamingThinking);
 
   const footerUsage = useMemo(() => {
     let lastTokens = 0;
@@ -1237,6 +1228,25 @@ export const AssistantTurnView = React.memo(function AssistantTurnView({
     return lastTokens > 0
       ? { modelLabel, totalTokens: lastTokens, costUsd: totalCost, isEstimatedCost: isEstimated }
       : null;
+  }, [messages]);
+
+  const timing = useMemo(() => {
+    const requests = messages.flatMap(m => m.requestStats ? [m.requestStats] : []);
+    const last = requests.at(-1);
+    if (!last) return undefined;
+    const hit = messages.reduce((n,m)=>n+(m.usage?.cacheRead ?? 0),0);
+    const input = messages.reduce((n,m)=>n+(m.usage?.input ?? 0)+(m.usage?.cacheWrite ?? 0),hit);
+    const bytes = requests.reduce((n,r)=>n+r.bytes,0);
+    const compact = requests.reduce((n,r)=>n+(r.compactionMs ?? 0),0);
+    const retry = requests.reduce((n,r)=>n+r.retries,0);
+    const first = requests.find(r=>r.ttftMs !== undefined)?.ttftMs;
+    return [
+      `本轮 ${requests.length} 次请求，序列化总量 ${(bytes/1024).toFixed(1)} KiB（压缩前）`,
+      first !== undefined && `首个内容增量 ${(first/1000).toFixed(2)} 秒（从请求构造完成起）`,
+      compact > 0 && `上下文压缩 ${(compact/1000).toFixed(2)} 秒`,
+      `会话自动重试 ${retry} 次`,
+      input > 0 && `输入缓存命中 ${(100*hit/input).toFixed(1)}%`,
+    ].filter(Boolean).join("\n");
   }, [messages]);
 
   const costDisplay =
@@ -1269,8 +1279,7 @@ export const AssistantTurnView = React.memo(function AssistantTurnView({
             <button
               type="button"
               onClick={() => {
-                userToggledRef.current = true;
-                setWorkflowExpanded((v) => !v);
+                setWorkflowExpanded(!workflowExpanded);
               }}
               className="w-full min-w-0 flex items-center gap-2 px-3 py-1.5 text-left text-[12.5px] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
               style={{ transition: "background-color 150ms var(--ease-out), color 150ms var(--ease-out)" }}
@@ -1373,7 +1382,9 @@ export const AssistantTurnView = React.memo(function AssistantTurnView({
       {!isTurnStreaming && footerUsage && (
         <div className="pt-1 flex items-center gap-3 text-[12px] tabular-nums text-[var(--text-faint)]">
           {footerUsage.modelLabel && <span>{footerUsage.modelLabel}</span>}
-          <span>{formatTokens(footerUsage.totalTokens)} Token</span>
+          <span tabIndex={timing ? 0 : undefined} title={timing} aria-label={timing} className={timing ? "cursor-help" : ""}>
+            {formatTokens(footerUsage.totalTokens)} Token
+          </span>
           {costDisplay && <span>{costDisplay}</span>}
         </div>
       )}

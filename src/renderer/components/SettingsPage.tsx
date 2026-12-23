@@ -13,7 +13,6 @@ import {
   Palette,
   Activity,
   Brain,
-  Sparkles,
   Download,
   Workflow,
 } from "lucide-react";
@@ -156,7 +155,7 @@ export function SettingsPage(props: SettingsPageProps) {
 
   // Expert Mode (HPD) form state
   const [expertConfig, setExpertConfig] = useState<ExpertModeConfig>({
-    enabled: false,
+    defaultEnabled: false, reviewerRoute: null, reviewThreshold: 80, reuseReviewer: true, finalRepairLimit: 2,
     lightRoute: null,
     expertRoute: null,
     maxRejections: 2,
@@ -428,11 +427,12 @@ export function SettingsPage(props: SettingsPageProps) {
 
       {/* Body: Left tab rail + Right settings content */}
       <div className="flex min-h-0 flex-1">
-        <nav className="w-[220px] shrink-0 border-r border-[var(--border-subtle)] bg-[var(--bg-sidebar)] p-2.5 space-y-0.5">
+        <nav className="w-[220px] max-[760px]:w-[168px] max-[560px]:w-[60px] shrink-0 border-r border-[var(--border-subtle)] bg-[var(--bg-sidebar)] p-2.5 space-y-0.5">
           {TABS.map((t) => (
             <button
               key={t.id}
               type="button"
+              title={t.label}
               onClick={() => setTab(t.id)}
               className={`w-full flex items-center gap-2.5 rounded-lg px-3 py-2 text-left text-[13px] ${
                 tab === t.id
@@ -442,7 +442,7 @@ export function SettingsPage(props: SettingsPageProps) {
               style={{ transition: "background-color 140ms var(--ease-out)" }}
             >
               <span className="text-[var(--text-muted)]">{t.icon}</span>
-              <span>{t.label}</span>
+              <span className="max-[560px]:sr-only">{t.label}</span>
             </button>
           ))}
         </nav>
@@ -611,17 +611,16 @@ export function SettingsPage(props: SettingsPageProps) {
                 </h2>
 
                 {/* Enable switch */}
-                <div className="rounded-[14px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 py-3.5 flex items-center justify-between gap-4">
+                <div className="rounded-[14px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] min-h-16 px-4 py-3 flex items-center justify-between gap-4">
                   <span className="text-[13.5px] font-medium text-[var(--text-primary)]">
-                    开启专家模式
+                    新会话默认开启专家模式
                   </span>
                   <ToggleSwitch
-                    checked={expertConfig.enabled}
-                    ariaLabel="开启专家模式"
+                    checked={expertConfig.defaultEnabled}
+                    ariaLabel="新会话默认开启专家模式"
                     onChange={(checked) =>
                       void handlePatchExpert(
-                        { enabled: checked },
-                        checked ? "已开启专家模式。" : "已关闭专家模式。",
+                        { defaultEnabled: checked }, "已更新新会话默认模式。",
                       )
                     }
                   />
@@ -754,17 +753,85 @@ export function SettingsPage(props: SettingsPageProps) {
                   </div>
                 </div>
 
+                <section aria-labelledby="review-settings-title" className="expert-review-settings rounded-[14px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] divide-y divide-[var(--border-subtle)]">
+                  <h3 id="review-settings-title" className="m-0 px-4 py-3 text-[14px] font-semibold text-[var(--text-primary)]">验收设置</h3>
+                  <div>
+                    <span>节点验收模型</span>
+                    <div className="w-56 max-w-full">
+                      <SelectDropdown
+                        searchable align="right" searchPlaceholder="搜索验收模型…"
+                        value={expertConfig.reviewerRoute ? `${expertConfig.reviewerRoute.provider}/${expertConfig.reviewerRoute.modelId}` : ""}
+                        options={[{ value: "", label: "跟随轻量模型" }, ...expertModelOptions.slice(1)]}
+                        onChange={(value) => {
+                          const m = configuredModels.find(m => `${m.provider}/${m.id}` === value);
+                          void handlePatchExpert({ reviewerRoute: m ? { provider: m.provider, modelId: m.id } : null });
+                        }}
+                      />
+                    </div>
+                  </div>
+                  <div>
+                    <span>验收推理深度</span>
+                    <div className="w-56 max-w-full">
+                      <SelectDropdown
+                        disabled={!expertConfig.reviewerRoute} align="right"
+                        value={expertConfig.reviewerRoute?.thinkingLevel ?? ""}
+                        options={[{ value: "", label: expertConfig.reviewerRoute ? "跟随模型" : "跟随轻量模型" }, ...THINKING_OPTIONS.map(o => ({ value: o.value, label: o.label }))]}
+                        onChange={v => expertConfig.reviewerRoute && void handlePatchExpert({ reviewerRoute: {
+                          ...expertConfig.reviewerRoute, thinkingLevel: v ? v as ThinkingLevel : undefined,
+                        } })}
+                      />
+                    </div>
+                  </div>
+                  <div>
+                    <span>节点放行阈值</span>
+                    <NumberField value={expertConfig.reviewThreshold} min={0} max={100} step={1} unit="分"
+                      ariaLabel="节点放行阈值" className="w-32" onCommit={v => void handlePatchExpert({ reviewThreshold: v })} />
+                  </div>
+                  <div>
+                    <span>复用验收代理</span>
+                    <ToggleSwitch checked={expertConfig.reuseReviewer} ariaLabel="复用验收代理"
+                      onChange={v => void handlePatchExpert({ reuseReviewer: v })} />
+                  </div>
+                  {expertConfig.reuseReviewer && <div><span>允许跨步骤复用同一路径的审查</span>
+                    <ToggleSwitch checked={expertConfig.reviewerScope!=="task"} ariaLabel="同路径复用"
+                      onChange={v=>void handlePatchExpert({reviewerScope:v?"path":"task"})}/></div>}
+                  <div>
+                    <span>验收故障时切换专家模型</span>
+                    <ToggleSwitch checked={expertConfig.reviewerFallback !== false} ariaLabel="验收故障时切换专家模型"
+                      onChange={v => void handlePatchExpert({ reviewerFallback: v })} />
+                  </div>
+                  <details className="expert-limits"><summary>高级保护设置</summary>
+                  <div>
+                    <span>单计划时长上限</span>
+                    <NumberField value={expertConfig.runMinutes ?? 120} min={5} max={1440} step={5} unit="分钟"
+                      ariaLabel="单计划时长上限" className="w-32" onCommit={v => void handlePatchExpert({ runMinutes: v })} />
+                  </div>
+                  <div>
+                    <span>单计划加权 Token 上限</span>
+                    <NumberField value={(expertConfig.runTokenLimit ?? 5000000) / 10000} min={1} max={10000} step={1} unit="万"
+                      ariaLabel="单计划加权 Token 上限" className="w-32" onCommit={v => void handlePatchExpert({ runTokenLimit: v * 10000 })} />
+                  </div>
+                  </details>
+                  <div>
+                    <span>最终修复上限</span>
+                    <NumberField value={expertConfig.finalRepairLimit} min={0} max={2} step={1} unit="轮"
+                      ariaLabel="最终修复上限" className="w-32" onCommit={v => void handlePatchExpert({ finalRepairLimit: v })} />
+                  </div>
+                  <p className="m-0 px-4 py-3 text-[13px] leading-relaxed text-[var(--text-muted)]">
+                    从批准起累计用时和用量，先到上限就停止新增派发。自动恢复不重置预算，契约对齐单独计数。设置仅对新启动的任务生效。
+                  </p>
+                </section>
                 {/* Dynamic Retry & Verification */}
                 <div className="rounded-[14px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] divide-y divide-[var(--border-subtle)]">
                   <div className="px-4 py-3">
                     <h3 className="m-0 text-[14px] font-semibold text-[var(--text-primary)]">
-                      重试与验收
+                      节点重试与验收方式
                     </h3>
                   </div>
 
-                  <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3.5">
+                  <div className="flex flex-wrap items-center justify-between gap-3 min-h-16 px-4 py-3">
                     <span className="text-[13.5px] font-medium text-[var(--text-primary)]">
-                      最大打回次数
+                      节点最大自动修复次数
                     </span>
                     <NumberField
                       value={expertConfig.maxRejections}
@@ -772,17 +839,17 @@ export function SettingsPage(props: SettingsPageProps) {
                       max={5}
                       step={1}
                       unit="次"
-                      ariaLabel="最大打回次数"
+                      ariaLabel="节点最大自动修复次数"
                       className="w-32"
                       onCommit={(v) =>
-                        void handlePatchExpert({ maxRejections: v }, "已更新最大打回次数。")
+                        void handlePatchExpert({ maxRejections: v }, "已更新节点最大自动修复次数。")
                       }
                     />
                   </div>
 
-                  <div className="flex items-center justify-between gap-4 px-4 py-3.5">
+                  <div className="flex items-center justify-between gap-4 min-h-16 px-4 py-3">
                     <span className="text-[13.5px] font-medium text-[var(--text-primary)]">
-                      轻量路径打回达上限后自动升配专家接管
+                      达到上限后由专家模型接管轻量路径
                     </span>
                     <ToggleSwitch
                       checked={expertConfig.autoEscalateSuffix}
@@ -796,7 +863,7 @@ export function SettingsPage(props: SettingsPageProps) {
                     />
                   </div>
 
-                  <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3.5">
+                  <div className="flex flex-wrap items-center justify-between gap-3 min-h-16 px-4 py-3">
                     <span className="text-[13.5px] font-medium text-[var(--text-primary)]">
                       独立验收方式
                     </span>
@@ -805,7 +872,7 @@ export function SettingsPage(props: SettingsPageProps) {
                         [
                           { id: "command_and_review", label: "命令 + 审查" },
                           { id: "command_only", label: "仅自动命令" },
-                          { id: "review_only", label: "仅专家审查" },
+                          { id: "review_only", label: "仅审查" },
                         ] as Array<{ id: ExpertVerificationMode; label: string }>
                       ).map((opt) => (
                         <button
@@ -838,7 +905,7 @@ export function SettingsPage(props: SettingsPageProps) {
                     </h3>
                   </div>
 
-                  <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3.5">
+                  <div className="flex flex-wrap items-center justify-between gap-3 min-h-16 px-4 py-3">
                     <span className="text-[13.5px] font-medium text-[var(--text-primary)]">
                       最大并发路径数
                     </span>
@@ -856,7 +923,7 @@ export function SettingsPage(props: SettingsPageProps) {
                     />
                   </div>
 
-                  <div className="flex items-center justify-between gap-4 px-4 py-3.5">
+                  <div className="flex items-center justify-between gap-4 min-h-16 px-4 py-3">
                     <span className="text-[13.5px] font-medium text-[var(--text-primary)]">
                       Git 仓库并行 Worktree 隔离
                     </span>
@@ -872,7 +939,7 @@ export function SettingsPage(props: SettingsPageProps) {
                     />
                   </div>
 
-                  <div className="flex items-center justify-between gap-4 px-4 py-3.5">
+                  <div className="flex items-center justify-between gap-4 min-h-16 px-4 py-3">
                     <span className="text-[13.5px] font-medium text-[var(--text-primary)]">
                       完成后自动清理临时 Worktree
                     </span>
@@ -889,7 +956,7 @@ export function SettingsPage(props: SettingsPageProps) {
                     />
                   </div>
 
-                  <div className="flex items-center justify-between gap-4 px-4 py-3.5">
+                  <div className="flex items-center justify-between gap-4 min-h-16 px-4 py-3">
                     <span className="text-[13.5px] font-medium text-[var(--text-primary)]">
                       减弱专家模式动效
                     </span>
@@ -1424,7 +1491,6 @@ export function SettingsPage(props: SettingsPageProps) {
                         onClick={() => onOpenOnboarding(1)}
                         className="inline-flex h-8 items-center gap-1.5 rounded-[8px] border border-[var(--border-default)] bg-[var(--bg-surface)] px-3 text-[12.5px] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
                       >
-                        <Sparkles className="h-3.5 w-3.5" />
                         打开引导向导
                       </button>
                       <button
